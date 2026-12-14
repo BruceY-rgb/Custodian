@@ -81,7 +81,7 @@ const bundle = buildSync({
     export {CleanupSuggestions,matchesSelection,chosen,toggleRows,emptyExclusions} from './src/recommendations'
     export {Overview,Reports,Sessions,Welcome} from './src/workspace-pages'
     export {Scanning} from './src/care'
-    export {ProjectCleanup} from './src/project-cleanup'
+    export {ProjectCleanup,refreshed} from './src/project-cleanup'
     export {SessionDetail} from './src/session-detail'
   `,
     loader: 'tsx',
@@ -489,6 +489,17 @@ test('optional folders need an explicit pick that a rescan forgets', () => {
   assert.match(view([tree]), /找到 2 KiB，由你决定是否清理/)
   assert.match(view([tree]), /未选择 1 项/)
   assert.doesNotMatch(view([tree]), /已全部跳过/)
+})
+
+test('receipts on screen follow the Trash without adding other batches', () => {
+  const { refreshed } = ui.exports
+  const row = { id: 'a', status: '已移入废纸篓', canRestore: true }
+  const gone = { ...row, status: '已不在废纸篓', canRestore: false }
+  const kept = { ...row, id: 'b' }
+  assert.deepEqual(
+    refreshed([row, kept], [gone, { ...row, id: 'other' }]),
+    [gone, kept],
+  )
 })
 
 test('port observations require same scope, project, complete samples and exact process identity', () => {

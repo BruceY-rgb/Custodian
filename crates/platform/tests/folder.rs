@@ -358,3 +358,98 @@ fn native_folder_round_trip() {
         .unwrap();
     assert!(status.status.success() && status.stdout.is_empty());
 }
+
+/// Reads where macOS put an item. The engine keeps this private on purpose.
+fn trashed(lab: &Lab, receipt: &Value) -> PathBuf {
+    let output = Command::new("/usr/bin/sqlite3")
+        .arg("-readonly")
+        .arg(lab.base.join("db/custodian.sqlite3"))
+        .arg(format!(
+            "SELECT json_extract(token,'$.location') FROM project_actions WHERE id='{}'",
+            receipt["id"].as_str().unwrap()
+        ))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    PathBuf::from(String::from_utf8(output.stdout).unwrap().trim_end())
+}
+
+fn clean(e: &mut Engine, report: &Value) -> Vec<Value> {
+    let ids = report["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["id"].as_str().unwrap().into())
+        .collect();
+    let plan = e
+        .preview_project(report["id"].as_str().unwrap().into(), ids)
+        .unwrap();
+    let result = e
+        .execute_project(plan["id"].as_str().unwrap().into())
+        .unwrap();
+    let receipts = result["receipts"].as_array().unwrap().clone();
+    assert!(
+        receipts.iter().all(|r| r["status"] == "已移入废纸篓"),
+        "{result}"
+    );
+    receipts
+}
+
+#[test]
+#[ignore = "requires macOS Foundation Trash access, only touches generated folders"]
+fn native_receipts_follow_the_trash() {
+    if !isolated("native_receipts_follow_the_trash") {
+        return;
+    }
+    let lab = Lab::new();
+    let target = lab.repo.join("target");
+    age(&target, 20);
+    let mut e = lab.open();
+    let state = |e: &mut Engine, id: &str| {
+        let rows = e.project_receipts().unwrap();
+        let row = rows.as_array().unwrap().iter().find(|r| r["id"] == id);
+        row.unwrap().clone()
+    };
+
+    // Finder's own file does not count as a change.
+    let report = lab.scan(&mut e);
+    let moved = clean(&mut e, &report).remove(0);
+    let id = moved["id"].as_str().unwrap();
+    assert_eq!(state(&mut e, id)["canRestore"], true);
+    fs::write(trashed(&lab, &moved).join(".DS_Store"), "view").unwrap();
+    assert_eq!(e.restore_project(id.into()).unwrap()["status"], "已恢复");
+    assert!(target.join("debug/deps/lab.o").exists());
+
+    // Put back outside the app.
+    let report = lab.scan(&mut e);
+    let moved = clean(&mut e, &report).remove(0);
+    let id = moved["id"].as_str().unwrap();
+    fs::rename(trashed(&lab, &moved), &target).unwrap();
+    let row = state(&mut e, id);
+    assert_eq!(row["status"], "已恢复", "{row}");
+    assert_eq!(row["canRestore"], false);
+
+    // Emptying stopped halfway: the shell keeps its identity but not its files.
+    let report = lab.scan(&mut e);
+    let moved = clean(&mut e, &report).remove(0);
+    let id = moved["id"].as_str().unwrap();
+    fs::remove_file(trashed(&lab, &moved).join("debug/deps/lab.o")).unwrap();
+    let row = e.restore_project(id.into()).unwrap();
+    assert_eq!(row["status"], "内容不完整", "{row}");
+    assert_eq!(row["canRestore"], false);
+    assert!(!target.exists(), "an incomplete folder was left in the project");
+    let shell = trashed(&lab, &moved);
+    assert!(shell.symlink_metadata().is_ok());
+    assert_eq!(state(&mut e, id)["status"], "内容不完整");
+
+    // Emptied for good. Also true after a restart.
+    fs::rename(&shell, lab.base.join("gone")).unwrap();
+    drop(e);
+    let mut e = lab.open();
+    let row = state(&mut e, id);
+    assert_eq!(row["status"], "已不在废纸篓", "{row}");
+    assert_eq!(row["canRestore"], false);
+    let row = e.restore_project(id.into()).unwrap();
+    assert_eq!(row["status"], "已不在废纸篓");
+    assert!(!target.exists());
+}

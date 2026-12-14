@@ -2,7 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { command } from './bridge'
 import { Glyph } from './glyph'
 import { Orb, Start } from './care'
-import { ReceiptLine, type ProjectReceipt } from './project-cleanup'
+import {
+  ReceiptLine,
+  refreshed,
+  type ProjectReceipt,
+} from './project-cleanup'
 import {
   bytes,
   days,
@@ -440,6 +444,23 @@ export function CleanupSuggestions({
   const [busy, setBusy] = useState(false)
   const restorable = receipts?.filter((row) => row.canRestore) ?? []
   const restoring = useRef(false)
+  const showing = receipts !== undefined
+  // The Trash is usually emptied in Finder, so look again on return.
+  useEffect(() => {
+    if (!showing) return
+    const sync = () => {
+      if (restoring.current) return
+      command<ProjectReceipt[]>({ action: 'project_receipts' }).then(
+        (latest) => {
+          if (!restoring.current)
+            setReceipts((rows) => rows && refreshed(rows, latest))
+        },
+        () => undefined,
+      )
+    }
+    window.addEventListener('focus', sync)
+    return () => window.removeEventListener('focus', sync)
+  }, [showing])
   async function restore(ids: string[]) {
     if (restoring.current || !ids.length) return
     restoring.current = true
@@ -469,29 +490,38 @@ export function CleanupSuggestions({
   }
   if (receipts) {
     const restored = receipts.filter((r) => r.status === '已恢复').length
-    const other = receipts.length - restorable.length - restored
+    const gone = receipts.filter((r) => r.status === '已不在废纸篓')
+    const other =
+      receipts.length - restorable.length - restored - gone.length
     const moved = restorable.reduce((n, row) => n + row.bytes, 0)
     return (
       <section
         className="pc-page care-stage care-done"
         data-testid="recommend-result"
       >
-        <Orb state={restorable.length ? 'done' : 'ready'}>
-          <Glyph name={restorable.length ? 'check' : 'scan'} />
+        <Orb state={restorable.length || gone.length ? 'done' : 'ready'}>
+          <Glyph name={restorable.length || gone.length ? 'check' : 'scan'} />
         </Orb>
         <h1 role="status">
           {restorable.length
             ? '已将 ' + bytes(moved) + ' 移入废纸篓'
-            : restored
-              ? '文件已恢复到原来的位置'
-              : '没有确认到已移动的文件'}
+            : gone.length
+              ? '已清理 ' + bytes(gone.reduce((n, row) => n + row.bytes, 0))
+              : restored
+                ? '文件已恢复到原来的位置'
+                : '没有确认到已移动的文件'}
         </h1>
         <p>
           {restorable.length
             ? '清空废纸篓后才会释放空间。在那之前可以随时恢复。'
-            : restored
-              ? '这次清理已撤销。'
-              : '请查看明细，或重新扫描核对当前状态。'}
+            : gone.length
+              ? '这些内容已不在废纸篓，无法在这里恢复。'
+              : restored
+                ? '这次清理已撤销。'
+                : '请查看明细，或重新扫描核对当前状态。'}
+          {restorable.length > 0 &&
+            gone.length > 0 &&
+            ' 另有 ' + gone.length + ' 项已不在废纸篓。'}
           {other > 0 && ' 另有 ' + other + ' 项跳过或待核实。'}
         </p>
         <div className="care-outcome" data-testid="recommend-outcome">
@@ -505,11 +535,16 @@ export function CleanupSuggestions({
             const moved = result.filter((r) => r?.canRestore).length
             const back = result.filter((r) => r?.status === '已恢复').length
             const skipped = result.filter((r) => r?.status === '已跳过').length
-            const unknown = included.length - moved - back - skipped
+            const cleared = result.filter(
+              (r) => r?.status === '已不在废纸篓',
+            ).length
+            const unknown =
+              included.length - moved - back - skipped - cleared
             return (
               <span key={label}>
                 <strong>{label}</strong>
                 {moved > 0 && ' · 已移入 ' + moved + ' 项'}
+                {cleared > 0 && ' · 已不在废纸篓 ' + cleared + ' 项'}
                 {back > 0 && ' · 已恢复 ' + back + ' 项'}
                 {rows.length > included.length &&
                   ' · 按选择保留 ' + (rows.length - included.length) + ' 项'}

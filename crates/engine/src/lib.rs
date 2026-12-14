@@ -106,6 +106,10 @@ pub trait Platform: Send + Sync {
     fn restore_folder(&self, _root: &Path, _path: &Path, _key: &str, _token: &str) -> PResult<()> {
         Err("该平台未验证文件夹恢复".into())
     }
+    /// Whether this exact file or folder is still at the path. Follows no links.
+    fn entry_present(&self, _path: &Path, _key: &str) -> PResult<bool> {
+        Err("该平台未验证条目位置".into())
+    }
     /// Bytes that deleting this file alone would free, when the volume can tell.
     fn exclusive_bytes(&self, _path: &Path) -> Option<u64> {
         None

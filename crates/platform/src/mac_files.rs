@@ -332,6 +332,15 @@ pub(super) fn restore_folder(
     Ok(())
 }
 
+/// Metadata only: macOS may deny listing the Trash but still answers for one path.
+pub(super) fn entry_present(path: &Path, expected: &str) -> PResult<bool> {
+    match path.symlink_metadata() {
+        Ok(m) => Ok(format!("{}:{}", m.dev(), m.ino()) == expected),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(err(e)),
+    }
+}
+
 /// APFS clones share blocks. Only the private part is freed with this file.
 pub(super) fn exclusive_bytes(path: &Path) -> Option<u64> {
     #[repr(C)]

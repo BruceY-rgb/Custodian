@@ -71,9 +71,35 @@ impl Target {
         }
         "已核对系统返回位置。可用空间变化是卷观测值，未必来自本次操作。"
     }
+    fn is_worktree(&self) -> bool {
+        #[cfg(unix)]
+        {
+            self.folder.as_ref().is_some_and(|f| f.worktree)
+        }
+        #[cfg(not(unix))]
+        {
+            false
+        }
+    }
+    fn gone_note(&self) -> &'static str {
+        if self.is_worktree() {
+            "废纸篓已清空，或已移到别处，无法在这里恢复。分支和提交仍在原仓库，可以重新创建工作树。"
+        } else if self.is_folder() {
+            "废纸篓已清空，或已移到别处，无法在这里恢复。下次构建会重新生成。"
+        } else {
+            "废纸篓已清空，或已移到别处，无法在这里恢复。"
+        }
+    }
+    fn incomplete_note(&self) -> &'static str {
+        if self.is_worktree() {
+            "里面的文件有缺少或改动，可能是清空废纸篓时中断，已留在废纸篓。分支和提交仍在原仓库，可以重新创建工作树。"
+        } else {
+            "里面的文件有缺少或改动，可能是清空废纸篓时中断，已留在废纸篓。下次构建会重新生成。"
+        }
+    }
     fn restored_note(&self) -> &'static str {
         if self.is_folder() {
-            "已在原路径复核文件夹身份，未逐个核对里面的文件"
+            "已在原路径核对文件夹，里面的文件没有缺少或改动"
         } else {
             "已在原路径复核文件身份和内容"
         }
@@ -1102,6 +1128,10 @@ impl Engine {
             .map_err(|_| "缺少可恢复的回执")?;
         let t: Target = parse(&raw)?;
         let original: Value = parse(&original)?;
+        // Nothing is left to move: report that and keep the stored receipt.
+        if let Some(row) = self.settled(&t, &token, &original) {
+            return Ok(row);
+        }
         if t.root.canonicalize().map_err(err)? != t.root
             || self.platform.directory_key(&t.root)? != t.root_key
             || self
@@ -1125,29 +1155,92 @@ impl Engine {
         {
             return Err("回执状态改变".into());
         }
-        let result = self.restore_target(&t, &token);
+        let result = self
+            .restore_target(&t, &token)
+            .and_then(|()| self.return_incomplete(&t));
+        let mut token = token;
         let (state, mut row) = match result {
-            Ok(()) => (
+            Ok(None) => (
                 "restored",
                 t.receipt(&receipt_id, "已恢复", t.restored_note()),
             ),
+            Ok(Some(returned)) => {
+                token = returned;
+                (
+                    "moved",
+                    t.receipt(&receipt_id, "内容不完整", t.incomplete_note()),
+                )
+            }
             Err(reason) => ("unknown", t.receipt(&receipt_id, "待核实", &reason)),
         };
         row["recycleReceipt"] = original;
         self.db
             .execute(
-                "UPDATE project_actions SET state=?,receipt=? WHERE id=?",
-                params![state, row.to_string(), receipt_id],
+                "UPDATE project_actions SET state=?,receipt=?,token=? WHERE id=?",
+                params![state, row.to_string(), token, receipt_id],
             )
             .map_err(err)?;
         Ok(row)
     }
+    /// A restored folder must hold everything it had. Otherwise it goes back to
+    /// the Trash, and the new recovery token is returned.
+    fn return_incomplete(&self, t: &Target) -> PResult<Option<String>> {
+        #[cfg(unix)]
+        if let Some(folder) = &t.folder {
+            let reason = match folder::intact(self.platform.as_ref(), t, folder) {
+                Ok(true) => return Ok(None),
+                Ok(false) => "内容不完整".to_owned(),
+                Err(reason) => return Err(format!("已移回原路径，但未能核对内容：{reason}")),
+            };
+            return match self.recycle_target(t) {
+                Ok(result) => Ok(Some(result.token)),
+                Err(e) => Err(format!("已移回原路径，但{reason}，也未能放回废纸篓：{e}")),
+            };
+        }
+        let _ = t;
+        Ok(None)
+    }
+    /// The Trash can be emptied or put back outside the app, so a moved receipt
+    /// is checked when read. `None` means the item is still where it was left.
+    fn settled(&self, t: &Target, token: &str, receipt: &Value) -> Option<Value> {
+        let location = parse::<Value>(token).ok()?["location"].as_str()?.to_owned();
+        let key = &t.identity.key;
+        // An unreadable location proves nothing, so the receipt stays as it is.
+        if self.platform.entry_present(Path::new(&location), key).ok()? {
+            return None;
+        }
+        let mut row = receipt.clone();
+        let (status, reason) = if self.platform.entry_present(&t.path(), key).unwrap_or(false) {
+            ("已恢复", "已在应用外放回原路径，未核对里面的文件")
+        } else {
+            ("已不在废纸篓", t.gone_note())
+        };
+        row["status"] = json!(status);
+        row["reason"] = json!(reason);
+        row["canRestore"] = json!(false);
+        Some(row)
+    }
     fn project_rows(&self, preview: Option<&str>) -> PResult<Vec<Value>> {
-        let mut stmt=self.db.prepare("SELECT receipt FROM project_actions WHERE ?1 IS NULL OR preview=?1 ORDER BY CASE WHEN ?1 IS NULL THEN -rowid ELSE rowid END").map_err(err)?;
+        let mut stmt=self.db.prepare("SELECT receipt,state,target,token FROM project_actions WHERE ?1 IS NULL OR preview=?1 ORDER BY CASE WHEN ?1 IS NULL THEN -rowid ELSE rowid END").map_err(err)?;
         let rows = stmt
-            .query_map([preview], |r| r.get::<_, String>(0))
+            .query_map([preview], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                ))
+            })
             .map_err(err)?;
-        rows.map(|r| parse(&r.map_err(err)?)).collect()
+        rows.map(|r| {
+            let (receipt, state, target, token) = r.map_err(err)?;
+            let receipt: Value = parse(&receipt)?;
+            let token = token.filter(|_| state == "moved");
+            Ok(token
+                .and_then(|token| self.settled(&parse(&target).ok()?, &token, &receipt))
+                .unwrap_or(receipt))
+        })
+        .collect()
     }
     pub fn project_receipts(&mut self) -> PResult<Value> {
         Ok(Value::Array(self.project_rows(None)?))

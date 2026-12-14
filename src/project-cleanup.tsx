@@ -28,6 +28,11 @@ export type ProjectReceipt = {
   at: number
   freeDelta?: number
 }
+/** Keeps the batch on screen and takes only newer facts about its rows. */
+export function refreshed(rows: ProjectReceipt[], latest: ProjectReceipt[]) {
+  const byId = new Map(latest.map((row) => [row.id, row]))
+  return rows.map((row) => byId.get(row.id) ?? row)
+}
 type Preview = { id: string; bytes: number; items: Item[] }
 type Inventory = Preview & {
   root: string
@@ -229,6 +234,7 @@ export function ProjectCleanup({
       })
       if (historyVersion.current === id) {
         setReceipts([...data].sort((a, b) => b.at - a.at))
+        setResults((rows) => refreshed(rows, data))
         setHistoryError('')
       }
     } catch (e) {
@@ -238,6 +244,10 @@ export function ProjectCleanup({
   }
   useEffect(() => {
     void readHistory()
+    // The Trash may have been emptied or put back in Finder meanwhile.
+    const sync = () => void readHistory()
+    window.addEventListener('focus', sync)
+    return () => window.removeEventListener('focus', sync)
   }, [])
   async function run(label: string, task: () => Promise<void>) {
     if (lock.current) return

@@ -149,6 +149,10 @@ fn measure(
             {
                 return Err("里面还有另一个 Git 仓库".into());
             }
+            // Finder adds this when someone looks inside, also in the Trash.
+            if path.file_name().is_some_and(|n| n == ".DS_Store") {
+                continue;
+            }
             hash.update(path.strip_prefix(dir).map_err(err)?.as_os_str().as_encoded_bytes());
             hash.update([0]);
             hash.update(m.ino().to_le_bytes());
@@ -617,6 +621,14 @@ pub(super) fn verify(platform: &dyn Platform, target: &Target, folder: &Folder) 
         return Err("项目配置或目录身份已变化，请重新扫描".into());
     }
     Ok(())
+}
+
+/// Emptying the Trash can stop halfway and leave a shell with the same identity.
+pub(super) fn intact(platform: &dyn Platform, target: &Target, folder: &Folder) -> PResult<bool> {
+    let path = target.path();
+    let marker = folder.worktree.then(|| path.join(".git"));
+    let tree = measure(platform, &path, marker.as_deref(), &|| Ok(()))?;
+    Ok(tree.digest == target.identity.sha256)
 }
 
 /// Adds folder candidates for one verified main repository.

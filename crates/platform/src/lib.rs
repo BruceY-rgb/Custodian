@@ -170,6 +170,10 @@ impl Platform for NativePlatform {
         mac_files::restore_folder(self, root, path, key, token)
     }
     #[cfg(target_os = "macos")]
+    fn entry_present(&self, path: &Path, key: &str) -> PResult<bool> {
+        mac_files::entry_present(path, key)
+    }
+    #[cfg(target_os = "macos")]
     fn exclusive_bytes(&self, path: &Path) -> Option<u64> {
         mac_files::exclusive_bytes(path)
     }
