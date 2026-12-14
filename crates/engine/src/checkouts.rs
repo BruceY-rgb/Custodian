@@ -42,13 +42,13 @@ fn line(path: &Path, root: &fs::Metadata) -> Option<String> {
 // A linked checkout may be the only path in an agent record. Inspect
 // its local marker without following the pointer into another project.
 #[cfg(target_os = "macos")]
-pub(super) fn linked_marker(root: &Path) -> bool {
+pub(super) fn linked_target(root: &Path) -> Option<PathBuf> {
     root.symlink_metadata()
         .ok()
         .and_then(|m| line(&root.join(".git"), &m))
-        .is_some_and(|s| {
-            s.strip_prefix("gitdir: ")
-                .is_some_and(|p| !p.trim().is_empty())
+        .and_then(|s| {
+            let path = s.strip_prefix("gitdir: ")?;
+            (!path.trim().is_empty()).then(|| PathBuf::from(path))
         })
 }
 
@@ -62,14 +62,43 @@ fn row(path: &Path, registration: &Path, root: &fs::Metadata, main: bool) -> Opt
     {
         return None;
     }
+    let mut states = Vec::new();
+    if !main {
+        for (name, description) in [
+            ("locked", "已锁定"),
+            ("index.lock", "存在写入锁"),
+            ("MERGE_HEAD", "存在合并记录"),
+            ("rebase-apply", "存在变基或补丁记录"),
+            ("rebase-merge", "存在变基记录"),
+            ("CHERRY_PICK_HEAD", "存在拣选提交记录"),
+            ("REVERT_HEAD", "存在回退记录"),
+        ] {
+            match registration.join(name).symlink_metadata() {
+                Ok(m) => {
+                    let expected_type = if name.starts_with("rebase-") {
+                        m.is_dir()
+                    } else {
+                        m.is_file() && m.nlink() == 1
+                    };
+                    if !expected_type || m.uid() != root.uid() || m.dev() != root.dev() {
+                        return None;
+                    }
+                    states.push(description);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                Err(_) => return None,
+            }
+        }
+    }
     let reason = if main {
         "主工作树 · 未核实本地修改、推送与使用状态，保留"
-    } else if registration.join("locked").symlink_metadata().is_ok() {
-        "Git 已锁定登记 · 未检查工作目录，保留"
+    } else if !states.is_empty() {
+        &format!("Git {} · 未检查工作目录，保留", states.join("、"))
     } else {
         "额外工作树登记 · 目录是否存在、本地修改和使用状态均未知，保留"
     };
-    Some(json!({"path":path,"branch":branch,"reason":reason}))
+    Some(json!({"path":path,"branch":branch,"reason":reason,
+        "registration":registration,"states":states}))
 }
 
 fn registrations(path: &Path, rows: &mut Vec<Value>) -> Option<()> {
@@ -109,7 +138,9 @@ fn registrations(path: &Path, rows: &mut Vec<Value>) -> Option<()> {
         {
             return None;
         }
-        rows.push(row(checkout, &dir, &root, false)?);
+        // Drop redundant separators and "." without resolving any path on disk.
+        let location: PathBuf = checkout.components().collect();
+        rows.push(row(&location, &dir, &root, false)?);
     }
     rows[1..].sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
     (main.ino() == directory(&git, &root)?.ino()).then_some(())

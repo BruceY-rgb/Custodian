@@ -5,11 +5,26 @@
   const report = (body) => fetch('/' + qa.nonce, { method: 'POST', body })
   async function wait(name, fn) {
     step = name
-    if (['watch', 'revoke', 'service', 'cancel'].includes(qa.mode))
+    if (['watch', 'revoke', 'service', 'cancel', 'recheck'].includes(qa.mode))
       await report('stage-' + name)
     for (let i = 0; i < (name === 'service-result' ? 750 : 250); i++) {
       const value = fn()
       if (value) return value
+      if (qa.mode === 'recheck' && i === 35) {
+        const labels = [
+          '已跳过',
+          '存在变基记录',
+          '缺少可对比的采样',
+          '两次扫描都观察到同一进程',
+          '两次扫描观察到的进程不同',
+          '正在扫描',
+        ]
+        const text = document.body.textContent
+        await report(
+          'stage-indicators-' +
+            labels.map((x) => Number(text.includes(x))).join(''),
+        )
+      }
       await new Promise((r) => setTimeout(r, 60))
     }
     throw Error()
@@ -21,19 +36,26 @@
     const frame = document.createElement('iframe')
     frame.width = '650'
     frame.height = '540'
-    frame.style.cssText = 'position:fixed;left:0;top:0;border:none;opacity:0;pointer-events:none'
+    frame.style.cssText =
+      'position:fixed;left:0;top:0;border:none;opacity:0;pointer-events:none'
     document.body.append(frame)
     try {
       const doc = frame.contentDocument
       doc.open()
-      doc.write('<!doctype html><html lang="zh-CN"><head></head><body></body></html>')
+      doc.write(
+        '<!doctype html><html lang="zh-CN"><head></head><body></body></html>',
+      )
       doc.close()
       const css = $('link[rel="stylesheet"]').cloneNode()
       css.href = $('link[rel="stylesheet"]').href
       doc.head.append(css)
       doc.body.append($('#root').cloneNode(true))
-      await wait('compact-css-' + action, () =>
-        css.sheet && doc.defaultView.getComputedStyle(doc.querySelector(selector)).borderRadius !== '0px'
+      await wait(
+        'compact-css-' + action,
+        () =>
+          css.sheet &&
+          doc.defaultView.getComputedStyle(doc.querySelector(selector))
+            .borderRadius !== '0px',
       )
       step = 'compact-' + action
       const rect = doc.querySelector(selector).getBoundingClientRect()
@@ -41,15 +63,33 @@
         const first = [...doc.querySelectorAll('#root *')].find(
           (el) => el.getBoundingClientRect().right > 650,
         )
-        await report('stage-overflow-' + first?.tagName + '-' + first?.classList[0])
+        await report(
+          'stage-overflow-' + first?.tagName + '-' + first?.classList[0],
+        )
       }
-      await report('stage-compact-' + action + '-' +
-        [rect.left, rect.top, rect.right, rect.bottom, doc.documentElement.scrollWidth,
-         doc.defaultView.innerWidth, doc.defaultView.innerHeight].map(Math.ceil).join('-'))
+      await report(
+        'stage-compact-' +
+          action +
+          '-' +
+          [
+            rect.left,
+            rect.top,
+            rect.right,
+            rect.bottom,
+            doc.documentElement.scrollWidth,
+            doc.defaultView.innerWidth,
+            doc.defaultView.innerHeight,
+          ]
+            .map(Math.ceil)
+            .join('-'),
+      )
       if (
-        !rect.width || !rect.height ||
-        rect.left < 0 || rect.top < 0 ||
-        rect.right > 650 || rect.bottom > 540 ||
+        !rect.width ||
+        !rect.height ||
+        rect.left < 0 ||
+        rect.top < 0 ||
+        rect.right > 650 ||
+        rect.bottom > 540 ||
         doc.documentElement.scrollWidth > 650
       )
         throw Error()
@@ -67,7 +107,9 @@
     }
     const exclude = qa.mode === 'exclude'
     const category = qa.mode === 'category'
-    const mixed = ['mixed', 'category', 'cache-changed'].includes(qa.mode)
+    const mixed = ['mixed', 'category', 'cache-changed', 'recheck'].includes(
+      qa.mode,
+    )
     let clicks = 0
     const click = (node) => {
       clicks++
@@ -93,11 +135,61 @@
             'tsconfig.notes.tsbuildinfo',
             'tsconfig.tsbuildinfo',
             'worktree-placeholder',
+            '存在变基记录',
             '端口 ' + qa.ports[0],
           ].every((name) => text.includes(name)) &&
           !text.includes('端口 ' + qa.ports[1])
         )
       })
+    }
+    if (qa.mode === 'recheck') {
+      const option = (name) =>
+        controls('choice').find((box) =>
+          box.closest('label')?.textContent.includes(name),
+        )
+      const readyOnlyCache = () =>
+        ready('review') &&
+        option('旧安装包')?.checked === false &&
+        option('编译缓存')?.checked
+      click(option('旧安装包'))
+      await wait('only-cache', readyOnlyCache)
+      click(option('编译缓存'))
+      await wait(
+        'all-skipped',
+        () =>
+          !ready('review') &&
+          $('.rec-summary').textContent.includes('已全部跳过'),
+      )
+      click(option('编译缓存'))
+      await wait('reselect', readyOnlyCache)
+      click(ready('review'))
+      await wait(
+        'one-choice',
+        () =>
+          ready('execute') &&
+          controls('include').filter((box) => box.checked).length === 1,
+      )
+      click(ready('cancel'))
+      await wait('back-to-summary', () => !$('.rec-dialog') && readyOnlyCache())
+      const rescan = () => click($('.listfoot button'))
+      rescan()
+      await wait(
+        'stable',
+        () =>
+          readyOnlyCache() &&
+          ready('retained')?.textContent.includes('两次扫描都观察到同一进程'),
+      )
+      await checkFiles('replace')
+      rescan()
+      await wait(
+        'replacement',
+        () =>
+          readyOnlyCache() &&
+          ready('retained')?.textContent.includes('两次扫描观察到的进程不同'),
+      )
+      if (ready('execute') || ready('result')) throw Error()
+      await report('rechecked')
+      return
     }
     if (qa.mode === 'changed' || qa.mode === 'cache-changed') {
       await checkFiles('change')
@@ -181,6 +273,8 @@
     )
     const finished = performance.now()
     await checkFiles('executed')
+    if (category && !ready('outcome')?.textContent.includes('按选择保留 3 项'))
+      throw Error()
     if (qa.mode === 'mixed') {
       ;(await wait('restore-all', () => ready('restore-all'))).click()
       await wait('all-restored', () => controls('restore').length === 0)
@@ -269,7 +363,7 @@
         () => $('.receipt .badge')?.textContent === '原进程已退出',
       )
       await report('stopped')
-    } else if (['watch', 'revoke', 'service', 'cancel'].includes(qa.mode)) {
+    } else if (['watch', 'revoke'].includes(qa.mode)) {
       const button = (text) =>
         [...document.querySelectorAll('button')].find(
           (b) => b.textContent.trim() === text && !b.disabled,
@@ -315,6 +409,7 @@
         'mixed',
         'category',
         'cache-changed',
+        'recheck',
       ].includes(qa.mode)
     ) {
       await wait('welcome', () => $('.welcome-form'))

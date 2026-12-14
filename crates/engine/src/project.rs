@@ -410,6 +410,7 @@ mod inventory {
         let mut files = HashSet::new();
         let mut inspected_roots = vec![];
         let mut linked = Vec::new();
+        let mut markers = std::collections::HashMap::new();
         let mut retained = vec![];
         let mut inspected = 0;
         let (mut skipped, mut limited, mut index_only) = (false, false, false);
@@ -456,10 +457,12 @@ mod inventory {
             }
             if root_check(root).is_ok_and(|dev| dev == local.dev())
                 && platform.directory_key(root).as_deref().ok() == Some(key)
-                && checkouts::linked_marker(root)
             {
-                linked.push(root);
-                continue;
+                if let Some(target) = checkouts::linked_target(root) {
+                    markers.insert(root.to_owned(), target);
+                    linked.push(root);
+                    continue;
+                }
             }
             let Ok((paths, partial)) = artifacts(platform, root, key, local, check) else {
                 check()?;
@@ -538,7 +541,7 @@ mod inventory {
             .collect::<Vec<_>>();
         let mut report = json!({"id":selection.inventory,"items":items,"projects":inspected_roots.len(),"bytes":bytes,
             "protected":retained.len(),"retained":retained,"inspectedRoots":inspected_roots,"linkedRoots":linked,"warnings":warnings});
-        super::super::resources::annotate(scan, &mut report, check)?;
+        super::super::resources::annotate(scan, &mut report, &markers, check)?;
         Ok(report)
     }
 

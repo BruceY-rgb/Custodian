@@ -24,7 +24,7 @@ import 'virtual:custodian-prototype.css'
 import './workbench.css'
 import './desktop.css'
 import { ProjectWatch } from './project-watch'
-import { CleanupSuggestions } from './recommendations'
+import { CleanupSuggestions, emptyExclusions } from './recommendations'
 import { ProjectCleanup } from './project-cleanup'
 
 const pages = {
@@ -186,6 +186,7 @@ function App() {
   const anchor = useRef<HTMLElement | null>(null)
   const lock = useRef(false)
   const scanId = useRef('')
+  const [exclusions, setExclusions] = useState(emptyExclusions)
   const [automatic, setAutomatic] = useState<boolean>()
   function invalidate() {
     setWs((prev) =>
@@ -243,6 +244,10 @@ function App() {
         scanId: scanId.current,
         recommendations,
       })
+      const scopeKey = (s: Workspace['scans'][number] | undefined) =>
+        JSON.stringify(s?.scope.map((name) => [name, s.roots?.[name]]))
+      if (scopeKey(ws?.scans[0]) !== scopeKey(w.scans[0]))
+        setExclusions(emptyExclusions())
       setAutomatic(recommendations)
       setWs(w)
       setSnapshot(await command<Snapshot>({ action: 'snapshot' }))
@@ -460,6 +465,9 @@ function App() {
               ) : automatic ? (
                 <CleanupSuggestions
                   key={current.at}
+                  scans={ws.scans}
+                  exclusions={exclusions}
+                  onExclusions={setExclusions}
                   data={ws.recommendations}
                   issue={ws.recommendationError}
                   invalidate={invalidate}

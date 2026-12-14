@@ -78,7 +78,7 @@ const bundle = buildSync({
   stdin: {
     resolveDir: process.cwd(),
     contents: `
-    export {CleanupSuggestions,matchesSelection} from './src/recommendations'
+    export {CleanupSuggestions,matchesSelection,chosen,toggleRows,emptyExclusions} from './src/recommendations'
     export {Overview,Reports,Sessions,Welcome} from './src/workspace-pages'
     export {ProjectCleanup} from './src/project-cleanup'
     export {SessionDetail} from './src/session-detail'
@@ -386,4 +386,90 @@ test('macOS has a folder path independent of an installed agent or typed path', 
     render('ProjectCleanup', { chooseFolder: () => null }),
     /选择文件夹/,
   )
+})
+
+test('remember skips, never approvals, across refreshed IDs and same-name projects', () => {
+  const { chosen, toggleRows, emptyExclusions } = ui.exports
+  const a = {
+    kind: '旧版发布包',
+    path: 'old.dmg',
+    id: '1',
+    root: '/one/demo',
+    selectable: true,
+  }
+  const b = { ...a, id: '2', root: '/two/demo' }
+  const cache = { ...b, id: '3', kind: '编译缓存', path: 'cache' }
+  const items = [a, b, cache]
+  let skip = toggleRows(items, emptyExclusions(), [a], false, false)
+  assert.deepEqual(chosen(items, skip), [b, cache])
+  skip = toggleRows(items, skip, [a, b], false, true)
+  assert.deepEqual(
+    chosen(
+      items.map((r) => ({ ...r, id: r.id + 'new' })),
+      skip,
+    ),
+    [{ ...cache, id: '3new' }],
+  )
+  skip = toggleRows(items, skip, [b], true, false)
+  assert.deepEqual(chosen(items, skip), [b, cache])
+  skip = toggleRows(items, skip, [a, b], true, true)
+  assert.deepEqual(
+    chosen([...items, { ...cache, selectable: false }], skip),
+    items,
+  )
+})
+
+test('port observations require same scope, project, complete samples and exact process identity', () => {
+  const item = { root: '/one/demo', pid: 7, ports: [5000] }
+  const proc = {
+    project: item.root,
+    pid: 7,
+    startedMicros: 10,
+    listeningPorts: [5000],
+  }
+  const base = {
+    scope: ['Codex'],
+    roots: { Codex: '/lab' },
+    rows: [{ projectPath: item.root, projectKey: '1:24' }],
+    errors: [],
+  }
+  const prev = { ...base, processSample: { at: 10, processes: [proc] } }
+  const compare = (processes, more = {}) =>
+    m.exports
+      .listenerNotes(
+        [{ ...base, processSample: { at: 11, processes }, ...more }, prev],
+        [item],
+      )
+      .get(item)
+  assert.match(compare([proc]), /同一进程/)
+  assert.match(compare([{ ...proc, startedMicros: 20 }]), /进程不同/)
+  for (const value of [
+    compare([proc, { ...proc, pid: 9 }]),
+    compare([{ ...proc, startedMicros: undefined }]),
+    compare([{ ...proc, project: '/two/demo' }]),
+    compare([proc], { rows: [] }),
+    compare([proc], { roots: { Codex: '/other' } }),
+    compare([proc], { errors: [{}] }),
+    compare([proc], { processSample: prev.processSample }),
+    compare([proc], { rows: [{ projectPath: item.root, projectKey: '1:99' }] }),
+  ])
+    assert.match(value, /缺少可对比/)
+})
+
+test('a busy file stays excluded when its sibling is reselected during a later scan', () => {
+  const { chosen, toggleRows, emptyExclusions } = ui.exports
+  const a = {
+    id: 'a',
+    root: '/a/demo',
+    kind: '旧版发布包',
+    path: 'x.dmg',
+    selectable: true,
+  }
+  const b = { ...a, id: 'b', root: '/b/demo' }
+  const c = { ...a, id: 'c', root: '/c/demo' }
+  let skip = toggleRows([a, b, c], emptyExclusions(), [b], false, false)
+  skip = toggleRows([a, b, c], skip, [a, b, c], false, true)
+  skip = toggleRows([a, c], skip, [a], true, false)
+  const refreshed = [a, b, c].map((r) => ({ ...r, id: r.id + '2' }))
+  assert.deepEqual(chosen(refreshed, skip), [refreshed[0]])
 })

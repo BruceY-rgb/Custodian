@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = Path(__file__).resolve().parents[2]
 DIST = ROOT / 'dist'
-MIXED = ("mixed", "category", "cache-changed")
+MIXED = ("mixed", "category", "cache-changed", "recheck")
 
 
 def check(ok, reason):
@@ -28,18 +28,18 @@ def digest(p):
     return hashlib.sha256(p.read_bytes()).digest()
 
 
-def start_listener(directory, env, listeners):
+def start_listener(directory, env, listeners, port=0):
     # The child owns its ephemeral socket. Closing our pipe also ends it if
     # the driver exits unexpectedly.
     code = """
 import socket, sys
 with socket.socket() as sock:
-    sock.bind(('127.0.0.1', 0))
+    sock.bind(('127.0.0.1', int(sys.argv[1])))
     sock.listen()
     print(sock.getsockname()[1], flush=True)
     sys.stdin.read()
 """
-    child = subprocess.Popen([sys.executable, "-IB", "-c", code], cwd=directory, env=env,
+    child = subprocess.Popen([sys.executable, "-IB", "-c", code, str(port)], cwd=directory, env=env,
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     listeners.append(child)
     check(select.select([child.stdout], [], [], 5)[0], "fixture listener timed out")
@@ -79,7 +79,8 @@ def build_cache(root, env, number):
         (registration / "HEAD").write_text("ref: refs/heads/worktree-placeholder\n")
         (registration / "commondir").write_text("../..\n")
         (registration / "gitdir").write_text(str(root.parent / "worktree-placeholder/.git") + "\n")
-        protected.extend(registration.iterdir())
+        (registration / "rebase-merge").mkdir()
+        protected.extend(p for p in registration.iterdir() if p.is_file())
         (root / "tsconfig.notes.json").write_text(json.dumps(config))
         (root / "tsconfig.notes.tsbuildinfo").write_text("Handwritten notes, not a cache")
         protected.extend([root / "tsconfig.notes.json", root / "tsconfig.notes.tsbuildinfo"])
@@ -162,7 +163,7 @@ def fixture(base, recommend, mixed=False):
 
 
 def exercise(work):
-    recommend = "--recommend" in sys.argv or "--mixed" in sys.argv
+    recommend = any(flag in sys.argv for flag in ("--recommend", "--mixed", "--recheck"))
     result = []
     mode = "move"
     nonce = uuid.uuid4().hex
@@ -200,6 +201,16 @@ def exercise(work):
             if self.path != "/"+nonce:
                 return self.send_error(404)
             body = self.rfile.read(min(int(self.headers["Content-Length"]), 256)).decode()
+            if mode == "recheck" and body == "stage-replace" and not checked:
+                previous = listeners.pop(0)
+                previous.stdin.close()
+                previous.wait(timeout=5)
+                previous.stdout.close()
+                port = start_listener(project, env, listeners, ports[0])
+                listeners.insert(0, listeners.pop())
+                check(port == ports[0] and previous.pid != listeners[0].pid, "replacement failed")
+                verify_listeners(listeners, ports)
+                checked.append(body)
             if mode in ("changed", "cache-changed") and body=="stage-change":
                 target = project / "tsconfig.tsbuildinfo" if mode == "cache-changed" else old
                 target.chmod(0o400)
@@ -245,6 +256,9 @@ def exercise(work):
             if "--mixed" not in sys.argv:
                 stages.append(("changed", "invalidated"))
             stages.append(("cache-changed", "invalidated"))
+            stages.append(("recheck", "rechecked"))
+        if "--recheck" in sys.argv:
+            stages = [("recheck", "rechecked")]
         if "--cancel" in sys.argv:
             stages.append(("cancel","cancelled"))
         if "--watch" in sys.argv:
@@ -283,6 +297,9 @@ def exercise(work):
                 check(result==[expected], f"{mode} result {result}, exit {proc.poll()}")
                 verify_listeners(listeners, ports)
                 check(all(digest(p)==h for p,h in controls.items()),"control changed")
+                if mode=="recheck":
+                    check(checked==["stage-replace"], "missing replacement")
+                    check(all(digest(p)==h for p,h in eligible.items()), "unexpected move on rescan")
                 if mode in ("recommend", "exclude", "mixed", "category"):
                     checkpoints = ["stage-cancelled"] if mode == "exclude" else []
                     check(checked == checkpoints + ["stage-before", "stage-executed"], "missing checks")

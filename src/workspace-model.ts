@@ -2,6 +2,8 @@ import type { Resource } from './bridge'
 
 export const fixtureName = '隔离样例'
 export interface ProcessReading {
+  startedMicros?: number
+  listeningPorts?: number[]
   pid: number
   name: string
   rssBytes: number
@@ -76,6 +78,7 @@ export interface RecommendationPlan {
   bytes: number
 }
 export type Observation = {
+  branch?: string | null
   root: string
   kind: string
   reason: string
@@ -295,4 +298,91 @@ export function matchesDrill(row: SessionRow, filter: string, at: number) {
   if (filter === '已闲置') return (days(row, at) ?? 0) >= 30
   if (filter === branchLegend[branchState(row)][0]) return true
   return ageBand(row, at) === filter
+}
+
+// Compare observations only. Neither a missing listener nor an unchanged
+// endpoint proves anything about a task's lifecycle.
+export function listenerNotes(scans: Scan[], visible: Observation[]) {
+  const [current, previous] = scans
+  const notes = new Map<Observation, string>()
+  if (!current?.processSample || current.historical) return notes
+  const sources = (s: Scan) =>
+    JSON.stringify(s.scope.map((name) => [name, s.roots?.[name]]))
+  const comparable =
+    previous?.processSample &&
+    current.processSample.at > previous.processSample.at &&
+    sources(current) === sources(previous) &&
+    [current, previous].every(
+      (s) =>
+        s.roots &&
+        s.scope.every((name) => s.roots?.[name]) &&
+        !s.processSample?.error &&
+        !s.errors.length &&
+        !s.unverified?.length,
+    )
+  function index(s: Scan) {
+    const keys = new Map<string, string | undefined>()
+    for (const row of s.rows) {
+      const path = row.projectPath
+      if (!path) continue
+      const key = row.projectKey
+      keys.set(path, keys.has(path) && keys.get(path) !== key ? undefined : key)
+    }
+    const byPort = new Map<string, ProcessReading | undefined>()
+    const unknown = new Set<string>()
+    for (const proc of s.processSample?.processes ?? []) {
+      if (!proc.project) continue
+      if (!proc.listeningPorts) unknown.add(proc.project)
+      for (const port of proc.listeningPorts ?? []) {
+        const key = JSON.stringify([proc.project, port])
+        byPort.set(key, byPort.has(key) ? undefined : proc)
+      }
+    }
+    return { keys, byPort, unknown }
+  }
+  const now = comparable && index(current)
+  const before = comparable && index(previous)
+  for (const item of visible) {
+    if (!item.ports?.length) continue
+    const root = item.root
+    const key = now && now.keys.get(root)
+    const changes = item.ports.map((port) => {
+      if (
+        !now ||
+        !before ||
+        !key ||
+        key !== before.keys.get(root) ||
+        now.unknown.has(root) ||
+        before.unknown.has(root)
+      )
+        return
+      const endpoint = JSON.stringify([root, port])
+      const x = now.byPort.get(endpoint)
+      const y = before.byPort.get(endpoint)
+      if (
+        !x ||
+        !y ||
+        x.pid !== item.pid ||
+        !y.pid ||
+        !x.startedMicros ||
+        !y.startedMicros ||
+        !Number.isSafeInteger(x.startedMicros) ||
+        !Number.isSafeInteger(y.startedMicros)
+      )
+        return
+      return x.pid === y.pid && x.startedMicros === y.startedMicros
+        ? '两次扫描都观察到同一进程'
+        : '两次扫描观察到的进程不同'
+    })
+    notes.set(
+      item,
+      changes
+        .map(
+          (change, i) =>
+            '端口 ' + item.ports![i] + ' · ' + (change ?? '缺少可对比的采样'),
+        )
+        .join('，'),
+    )
+  }
+  return notes
 }

@@ -37,6 +37,10 @@ int custodian_mac_processes(void *ctx, file_callback file, process_callback proc
     pid_t *pids = malloc(cap);
     if (!pids) return -1;
     size = proc_listpids(PROC_UID_ONLY, getuid(), pids, cap);
+    if (size <= 0 || size >= cap) {
+        free(pids);
+        return -1;
+    }
     int observed = 0;
     for (int i = 0; i < size / (int)sizeof(pid_t); i++) {
         int pid = pids[i];
@@ -52,6 +56,7 @@ int custodian_mac_processes(void *ctx, file_callback file, process_callback proc
         visit_files(pid, ctx, file);
         struct proc_bsdinfo end;
         if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &end, sizeof(end)) == sizeof(end)
+            && end.pbi_uid == getuid()
             && end.pbi_start_tvsec == task.pbsd.pbi_start_tvsec
             && end.pbi_start_tvusec == task.pbsd.pbi_start_tvusec) {
             process(ctx, pid, task.ptinfo.pti_resident_size, exe[0] ? exe : task.pbsd.pbi_comm, cwd, end.pbi_start_tvsec, end.pbi_start_tvusec);

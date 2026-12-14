@@ -66,6 +66,8 @@ pub struct ProcessReading {
     pub agent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listening_ports: Option<Vec<u16>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_micros: Option<u64>,
 }
 
 pub trait Platform: Send + Sync {

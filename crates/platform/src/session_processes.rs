@@ -83,6 +83,9 @@ mod mac {
                 files,
                 project: project.clone(),
                 agent,
+                started_micros: (seconds > 0 && micros < 1_000_000)
+                    .then(|| seconds.checked_mul(1_000_000)?.checked_add(micros))
+                    .flatten(),
                 listening_ports: project.as_ref().and_then(|_| {
                     let mut ports = [0u16; 32];
                     let count = unsafe {
@@ -226,6 +229,7 @@ pub fn sample(_: &[Value], scope: &[String]) -> PResult<Vec<ProcessReading>> {
                 project: None,
                 agent: Some(source),
                 listening_ports: None,
+                started_micros: None,
             });
         }
     }
