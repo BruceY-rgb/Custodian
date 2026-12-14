@@ -1,0 +1,14 @@
+/node_modules/
+/dist/
+**/target/
+/src-tauri/gen/
+.DS_Store
+node_modules/
+__pycache__/
+.env*
+*.sqlite*
+*.jsonl
+*.pem
+/artifacts/
+/docs/evidence/m1/macos-*.json
+/docs/features/session-inspector/*.png

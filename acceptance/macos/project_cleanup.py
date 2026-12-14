@@ -1,0 +1,237 @@
+"""Native Tauri acceptance. Only a new disposable project and test profile are eligible."""
+import hashlib
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT = Path(__file__).resolve().parents[2]
+DIST = ROOT / 'dist'
+
+
+def check(ok, reason):
+    if not ok:
+        raise RuntimeError(reason)
+
+
+def digest(p):
+    return hashlib.sha256(p.read_bytes()).digest()
+
+
+def exercise(base):
+    recommend = "--recommend" in sys.argv
+    project = base / "Example"
+    env = dict(HOME=str(base), PATH="/usr/bin:/bin:/usr/sbin:/sbin",
+               DEVELOPER_DIR=os.environ.get("DEVELOPER_DIR", "/Library/Developer/CommandLineTools"),
+               CODEX_HOME=str(base / "codex"), CLAUDE_CONFIG_DIR=str(base / "claude"),
+               CUSTODIAN_RUN_ID=str(uuid.uuid4()))
+    projects = [project, base / "second" / "Example"] if recommend else [project]
+    retained = []
+    eligible = {}
+    for root in projects:
+        root.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q"], env=env, cwd=root, check=True)
+        (root / ".gitignore").write_text("release/\n")
+        (root / "package.json").write_text(json.dumps(dict(name="lab", version="2.0.0",
+            build=dict(directories=dict(output="release")))))
+        (root / "notes.md").write_text("Retain")
+        output = root / "release"
+        output.mkdir()
+        current = output / "lab-2.0.0.dmg"
+        current.write_bytes(os.urandom(16384))
+        retained.extend([current, root / "notes.md", root / "package.json", root / ".gitignore"])
+        if recommend:
+            unknown = output / "unverified-1.0.0.dmg"
+            unknown.write_bytes(os.urandom(16384))
+            retained.append(unknown)
+        versions = ["1.0.0", "0.9.0"] if recommend and root == project else ["1.0.0"]
+        for version in versions:
+            target = output / f"lab-{version}.dmg"
+            target.write_bytes(os.urandom(32768))
+            eligible[target] = digest(target)
+    release = project / "release"
+    old = release / "lab-1.0.0.dmg"
+    codex = base / "codex/sessions"
+    codex.mkdir(parents=True)
+    claude = base / "claude/projects/test"
+    claude.mkdir(parents=True)
+    # Each project is referenced by both providers. Same basename and same
+    # artifact name across roots must neither collapse nor duplicate targets.
+    for root in (projects if recommend else [project, project]):
+        key = str(uuid.uuid4())
+        (codex / f"rollout-2026-12-01T01-00-00-{key}.jsonl").write_text(json.dumps(
+            dict(type="session_meta", payload=dict(id=key, cwd=str(root), name="Lab")))+"\n")
+        (claude / f"{key}.jsonl").write_text(json.dumps(
+            dict(type="custom-title", sessionId=key, cwd=str(root), customTitle="Lab"))+"\n")
+    controls = {p: digest(p) for p in [*retained, *codex.iterdir(), *claude.iterdir()]}
+    original = eligible[old]
+    result = []
+    mode = "move"
+    nonce = uuid.uuid4().hex
+    driver = Path(__file__).with_suffix(".js").read_bytes()
+
+    class Endpoint(BaseHTTPRequestHandler):
+        def log_message(self, *unused):
+            pass
+
+        def do_GET(self):
+            if self.path in ("/", "/index.html"):
+                content = (DIST / "index.html").read_bytes().replace(
+                    b"</body>", b'<script defer src="/case.js"></script></body>')
+                kind = "text/html"
+            elif self.path == "/case.js":
+                config = dict(mode=mode, root=str(project), nonce=nonce, run=env["CUSTODIAN_RUN_ID"],
+                              targets=[str(p) for p in eligible])
+                content = ("const qa="+json.dumps(config)+";\n").encode()+driver
+                kind = "application/javascript"
+            elif self.path in assets:
+                content = assets[self.path].read_bytes()
+                kind = "text/css" if self.path.endswith(".css") else "application/javascript"
+            else:
+                return self.send_error(404)
+            self.send_response(200)
+            self.send_header("Content-Type", kind+"; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(content)
+
+        def do_POST(self):
+            if self.path != "/"+nonce:
+                return self.send_error(404)
+            body = self.rfile.read(min(int(self.headers["Content-Length"]), 256)).decode()
+            if recommend and body in ("stage-cancelled", "stage-before", "stage-executed"):
+                try:
+                    check(all(digest(p) == h for p, h in controls.items()), "control changed")
+                    for p, sha in eligible.items():
+                        excluded = mode == "exclude" and p.name == "lab-0.9.0.dmg"
+                        if body == "stage-executed" and not excluded:
+                            check(not os.path.lexists(p), "selected path still present")
+                        else:
+                            check(digest(p) == sha, "unexpected move or change")
+                except (RuntimeError, OSError):
+                    result.append("unexpected file state " + body)
+                    return self.send_error(409)
+                checked.append(body)
+            if body == "moved":
+                check(not old.exists(), "expected path still present")
+                check(all(digest(p)==h for p,h in controls.items()), "control changed")
+            if body.startswith("stage-"): print(body,flush=True)
+            else: result.append(body)
+            self.send_response(200)
+            self.end_headers()
+
+    assets = {"/assets/"+p.name:p for p in (DIST/"assets").iterdir() if p.suffix in (".js",".css")}
+    with ThreadingHTTPServer(("127.0.0.1",0), Endpoint) as server:
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        cfg = dict(identifier="local.custodian.projectqa", build=dict(devUrl=f"http://127.0.0.1:{server.server_port}"))
+        build_env = dict(os.environ, TAURI_CONFIG=json.dumps(cfg))
+        subprocess.run(["cargo","build","--release","--offline","--locked","--no-default-features",
+            "--manifest-path","src-tauri/Cargo.toml"],env=build_env,cwd=ROOT,check=True)
+        binary = Path(build_env.get("CARGO_TARGET_DIR",ROOT/"src-tauri/target"))/"release/custodian"
+        stages=[("move","moved"),("conflict","blocked"),("restore","restored")]
+        if recommend:
+            stages = [("recommend", "recovered"), ("exclude", "recovered")]
+            if "--repeat" in sys.argv:
+                stages *= 5
+        if "--cancel" in sys.argv:
+            stages.append(("cancel","cancelled"))
+        if "--watch" in sys.argv:
+            stages.extend([("watch","closing"),("revoke","revoked")])
+        if "--service" in sys.argv:
+            stages.append(("service","stopped"))
+        for mode,expected in stages:
+            result.clear()
+            checked = []
+            if mode in ("recommend", "exclude"):
+                env["CUSTODIAN_RUN_ID"] = str(uuid.uuid4())
+            if mode=="conflict":
+                old.write_bytes(b"new file")
+            if mode=="cancel":
+                with (release/"lab-0.2.0.dmg").open("xb") as large:
+                    large.truncate(256*1024*1024)
+            start=time.monotonic()
+            proc=subprocess.Popen([binary],cwd=base,env=env)
+            try:
+                while not result and proc.poll() is None and time.monotonic()-start<50:
+                    time.sleep(.05)
+                if result!=[expected]:
+                    print('target',old.exists(),'original',old.exists() and digest(old)==original)
+                check(result==[expected], f"{mode} result {result}, exit {proc.poll()}")
+                check(all(digest(p)==h for p,h in controls.items()),"control changed")
+                if mode in ("recommend", "exclude"):
+                    checkpoints = ["stage-cancelled"] if mode == "exclude" else []
+                    check(checked == checkpoints + ["stage-before", "stage-executed"], "missing checks")
+                    check(all(digest(p) == h for p, h in eligible.items()), "restored digest mismatch")
+                if mode=="conflict":
+                    check(old.read_bytes()==b"new file","conflicting file replaced")
+                    old.rename(project/"retained-conflict")
+                if mode=="restore":
+                    check(digest(old)==original, "restored digest mismatch")
+                if mode in ("watch","revoke","service"):
+                    locations=[p/"Library/Application Support/local.custodian.projectqa/runs"/env["CUSTODIAN_RUN_ID"] for p in [base,Path.home()]]
+                    db=next(p for p in locations if (p/"custodian.sqlite3").is_file())
+                if mode=="revoke":
+                    with sqlite3.connect((db/"custodian.sqlite3").as_uri()+"?mode=ro",uri=True) as conn:
+                        data=json.loads(conn.execute("select value from settings where key='project_watches'").fetchone()[0])
+                        check(data["projects"]==[], "watch was not revoked")
+                if mode=="service":
+                    with sqlite3.connect((db/"custodian.sqlite3").as_uri()+"?mode=ro",uri=True) as conn:
+                        r=conn.execute("select status,evidence from receipts where status='stopped'").fetchall()
+                        check(len(r)==1,"unexpected stop count")
+                        evidence=json.loads(r[0][1])["operation"]
+                        check(evidence["processExitedWithin10s"] and evidence["lateCheckMs"]>=30000,"timing mismatch")
+                        check(evidence["controlAfter"]["verified"] and not evidence["lateCheck"]["listenerPids"],"unexpected endpoint")
+                        for role in ("before","controlAfter"):
+                            item=evidence[role]
+                            found=subprocess.run(["/usr/sbin/lsof","-nP","-a","-iTCP:"+str(item["port"]),"-sTCP:LISTEN","-Fpn"],text=True,capture_output=True)
+                            expected_pids="p"+str(item["pid"]) if role=="controlAfter" else ""
+                            pids=[line for line in found.stdout.splitlines() if line.startswith("p")]
+                            endpoints=[line for line in found.stdout.splitlines() if line.startswith("n")]
+                            if role=="controlAfter":
+                                check(found.returncode==0 and pids==[expected_pids] and endpoints==["n127.0.0.1:"+str(item["port"])],"control endpoint changed")
+                            else:
+                                check(found.returncode==1 and not found.stdout,"target still listening")
+                            check(not found.stderr,"incomplete external port check")
+                        check(all(item["unchanged"] for item in json.loads(r[0][1])["unselectedFileChecks"]),"unselected fixture changed")
+                        print("service early/late ms",evidence["firstCheckMs"],evidence["lateCheckMs"],flush=True)
+                if mode=="watch":
+                    event=db/"window-events.jsonl"
+                    def closed():
+                        return json.loads(event.read_text().splitlines()[-1])["event"]=="destroyed"
+                    for _ in range(50):
+                        if closed():break
+                        time.sleep(.1)
+                    check(closed(),"webview was not destroyed")
+                    changed=release/"fresh.txt"
+                    changed.write_text("fixture")
+                    readings=[]
+                    with sqlite3.connect((db/"custodian.sqlite3").as_uri()+"?mode=ro",uri=True) as conn:
+                        for _ in range(75):
+                            check(proc.poll() is None,"background process exited")
+                            readings.append(subprocess.check_output(["ps","-p",str(proc.pid),"-o","rss=,%cpu="],text=True).split())
+                            data=json.loads(conn.execute("select value from settings where key='project_watches'").fetchone()[0])
+                            if data["projects"][0]["changed"]:break
+                            time.sleep(1)
+                    check(data["projects"][0]["changed"] and closed(),"missing background observation")
+                    check(changed.read_text()=="fixture","unselected file changed")
+                    print("closed main process samples",len(readings),"RSS KiB first/last",readings[0][0],readings[-1][0],
+                        "cpu% final",readings[-1][1],flush=True)
+                print("PASS",mode,"elapsed",round(time.monotonic()-start,2),"controls",len(controls),flush=True)
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                    proc.wait(timeout=15)
+        server.shutdown()
+
+
+if __name__ == "__main__":
+    check(sys.platform=="darwin","macOS required")
+    with tempfile.TemporaryDirectory(prefix="custodian-project-") as temp:
+        exercise(Path(temp).resolve())

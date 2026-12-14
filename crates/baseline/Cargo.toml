@@ -1,0 +1,11 @@
+[package]
+name = "custodian-baseline"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+custodian-scan = {path = "../scan"}
+serde_json = "1"
+uuid = {version = "1", features = ["v4"]}
+[target.'cfg(windows)'.dependencies]
+windows-sys = {version = "0.61",features=["Win32_System_Performance"]}

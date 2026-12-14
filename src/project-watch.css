@@ -1,0 +1,43 @@
+.watch-panel {
+  padding: 20px 0;
+  border-bottom: 1px solid #ddd;
+  font-size: 13px;
+}
+.watch-panel h2 {
+  font-size: 17px;
+  margin: 0;
+}
+.watch-panel p {
+  color: #575855;
+  max-width: 62em;
+  line-height: 1.55;
+}
+.watch-panel [role='alert'] {
+  color: #922d15;
+}
+.watch-panel form,
+.watch-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+.watch-panel input,
+.watch-actions > :first-child {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.watch-panel input {
+  border: 1px solid #ccc;
+  border-radius: 8px;
+  color: inherit;
+  padding: 10px;
+  font: inherit;
+}
+.watch-actions code {
+  display: block;
+  margin-top: 5px;
+  overflow-wrap: anywhere;
+  color: #575855;
+}

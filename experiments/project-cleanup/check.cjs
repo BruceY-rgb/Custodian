@@ -1,0 +1,102 @@
+// Run with Puppeteer available to Node. The test uses a fresh browser profile.
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+const puppeteer = require("puppeteer");
+
+(async () => {
+  const browser = await puppeteer.launch({ headless: true, pipe: true });
+  try {
+    const page = await browser.newPage();
+    const errors = [];
+    page.on("pageerror", err => errors.push(err.message));
+    const url = pathToFileURL(path.resolve(__dirname, "../../docs/features/session-inspector/custodian-demo.html"));
+    url.search = "?workspace=1";
+    url.hash = "sessions";
+    await page.goto(url.href);
+    const act = name => page.click('[data-act="' + name + '"]');
+    const select = key => page.click('[data-project-item="' + key + '"]');
+    const checked = () => page.$$eval("[data-project-item]:checked", els => els.map(e => e.dataset.projectItem).sort());
+    const section = name => page.$$eval('[data-project-section="' + name + '"] [data-item]', els => els.map(e => e.dataset.item).sort());
+    const open = () => page.click('[data-clean-project="atlas"]');
+    const outputs = ["file-export-1", "file-release-0"];
+    await act("group");
+    assert.equal(await page.$('[data-clean-project="unassigned"]'), null);
+    await open();
+    assert.deepEqual(await checked(), [], "unread project outputs are never defaulted");
+    await page.click('#inspector [data-act="grant"]');
+    await act("allowAccess");
+    assert.deepEqual(await checked(), outputs);
+    await act("project-preview");
+    assert.deepEqual(await section("selected"), outputs);
+    let kept = await section("kept");
+    for (const key of ["history-export", "history-release", "root-atlas"]) assert.ok(kept.includes(key));
+    assert.deepEqual(await section("review"), ["file-export-0"]);
+    console.log("PASS default", outputs, "both histories and source root kept");
+    await page.click('input[name="projectMethod"][value="purge"]');
+    await act("project-back");
+    await select("history-export");
+    await act("project-preview");
+    assert.equal(await page.$eval('[name="projectMethod"]:checked', e => e.value), "trash");
+    assert.deepEqual(await section("selected"), [...outputs, "history-export"]);
+    kept = await section("kept");
+    assert.ok(kept.includes("history-release") && kept.includes("root-atlas"));
+    assert.ok(!kept.includes("history-export"));
+    assert.match(await page.$eval('[data-item="history-export"]', e => e.innerText), /移除本地会话记录/);
+    console.log("PASS one history added", await section("selected"), "kept", kept);
+    await act("project-execute");
+    assert.ok((await section("kept")).includes("history-release"));
+    await act("close");
+    await page.waitForFunction(() => document.activeElement.dataset.cleanProject === "atlas");
+    await page.setViewport({width: 390, height: 844});
+    await open();
+    assert.deepEqual(await checked(), []);
+    assert.equal(await page.$eval('[data-project-item="history-export"]', e => e.disabled), true);
+    assert.equal(await page.$eval('[data-project-item="history-release"]', e => e.disabled), false);
+    await select("history-release");
+    await act("project-preview");
+    assert.deepEqual(await section("selected"), ["history-release"]);
+    assert.ok((await section("kept")).includes("root-atlas"));
+    assert.equal(await page.$('input[name="projectMethod"]'), null);
+    const fits = await page.$eval("#sheetBody", el => el.scrollWidth <= el.clientWidth + 1);
+    assert.ok(fits);
+    await page.keyboard.press("Escape");
+    console.log("PASS simulated receipt, re-entry, history-only preview and mobile width");
+    // Set up the persisted scope just as the settings page does, then use the normal list.
+    await page.evaluate(() => {
+      const config = JSON.parse(localStorage.getItem("custodian-ui-v1"));
+      config.agents = ["claude", "codex", "copilot", "opencode"];
+      config.platform = "win";
+      config.readGrants = { "C:\\Users\\demo\\Documents\\Atlas Console": true };
+      localStorage.setItem("custodian-ui-v1", JSON.stringify(config));
+    });
+    await page.reload();
+    await act("group");
+    await page.type("#query", "Ledger");
+    const clones = await page.$$eval("[data-clean-project]", els => els.map(e => e.dataset.cleanProject).sort());
+    assert.deepEqual(clones, ["ledger", "ledger-old"]);
+    await page.click('[data-clean-project="ledger"]');
+    assert.equal(await page.$('[data-project-item="history-billing"]'), null);
+    assert.match(await page.$eval("#sheetHead", e => e.innerText), /Projects.*Ledger/);
+    await act("close");
+    await page.$eval("#query", el => { el.value = "发布说明"; el.dispatchEvent(new Event("input", {bubbles:true})); });
+    await open();
+    assert.deepEqual(await checked(), outputs);
+    await act("close");
+    await page.evaluate(() => {
+      const config = JSON.parse(localStorage.getItem("custodian-ui-v1"));
+      config.agents = ["claude"];
+      localStorage.setItem("custodian-ui-v1", JSON.stringify(config));
+    });
+    await page.reload();
+    await act("group");
+    await open();
+    assert.deepEqual(await checked(), ["file-release-0"]);
+    assert.equal(await page.$('[data-project-item="history-export"]'), null);
+    assert.equal(await page.$eval('[data-project-item="root-atlas"]', e => e.disabled), true);
+    console.log("PASS distinct same-name roots, filtered entry, enabled sources and Windows sample paths");
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+})().catch(err => { console.error(err); process.exitCode = 1; });

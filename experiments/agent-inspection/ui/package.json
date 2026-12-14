@@ -1,0 +1,13 @@
+{
+  "name": "custodian-inspection-chat",
+  "private": true,
+  "scripts": {
+    "build": "bun build.js"
+  },
+  "dependencies": {
+    "partial-json": "0.1.7",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "streamdown": "2.8.1"
+  }
+}

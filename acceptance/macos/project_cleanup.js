@@ -1,0 +1,288 @@
+;(async () => {
+  const $ = (q) => document.querySelector(q)
+  const test = (id) => $('[data-testid="project-' + id + '"]')
+  let step = 'boot'
+  const report = (body) => fetch('/' + qa.nonce, { method: 'POST', body })
+  async function wait(name, fn) {
+    step = name
+    if (['watch', 'revoke', 'service', 'cancel'].includes(qa.mode))
+      await report('stage-' + name)
+    for (let i = 0; i < (name === 'service-result' ? 750 : 250); i++) {
+      const value = fn()
+      if (value) return value
+      await new Promise((r) => setTimeout(r, 60))
+    }
+    throw Error()
+  }
+  async function recommendations() {
+    const controls = (name) => [
+      ...document.querySelectorAll('[data-testid="recommend-' + name + '"]'),
+    ]
+    const ready = (name) => controls(name).find((el) => !el.disabled)
+    const checkFiles = async (stage) => {
+      if (!(await report('stage-' + stage)).ok) throw Error()
+    }
+    const exclude = qa.mode === 'exclude'
+    let clicks = 0
+    const click = (node) => {
+      clicks++
+      node.click()
+    }
+    const start = performance.now()
+    $('.welcome-form .blackbtn').click()
+    await wait('recommendations', () => ready('review'))
+    const scanned = performance.now()
+    async function review() {
+      click(ready('review'))
+      await wait('review', () => ready('execute') && $('.pc-preview'))
+      const modal = $('.pc-preview').textContent
+      const boxes = controls('include')
+      if (
+        boxes.length !== qa.targets.length ||
+        boxes.some((box) => !box.checked || box.disabled) ||
+        qa.targets.some((path) => !modal.includes(path))
+      )
+        throw Error()
+      return boxes
+    }
+    if (exclude) {
+      await review()
+      click(ready('cancel'))
+      await wait('cancelled', () => !$('.pc-preview') && ready('review'))
+      await checkFiles('cancelled')
+    }
+    const at = performance.now()
+    const boxes = await review()
+    const reviewed = performance.now()
+    if (exclude) {
+      const skip = boxes.find((box) =>
+        box.closest('label')?.textContent.includes('lab-0.9.0.dmg'),
+      )
+      click(skip)
+      await wait(
+        'exclude',
+        () =>
+          controls('include').filter((box) => box.checked).length === 2 &&
+          ready('execute'),
+      )
+    }
+    await checkFiles('before')
+    const confirmed = performance.now()
+    click(ready('execute'))
+    const count = qa.targets.length - Number(exclude)
+    await wait(
+      'result',
+      () => ready('result') && controls('restore').length === count,
+    )
+    const finished = performance.now()
+    await checkFiles('executed')
+    for (let n = count; n > 0; n--) {
+      ;(await wait('restore', () => ready('restore'))).click()
+      await wait('restored', () => controls('restore').length === n - 1)
+    }
+    if (clicks !== (exclude ? 5 : 2)) throw Error()
+    await report(
+      'stage-' +
+        qa.mode +
+        '-clicks-after-scan-' +
+        clicks +
+        '-scan-ms-' +
+        Math.round(scanned - start) +
+        '-preview-ms-' +
+        Math.round(reviewed - at) +
+        '-execute-ms-' +
+        Math.round(finished - confirmed),
+    )
+    await report('recovered')
+  }
+  try {
+    const project = () => $('aside [aria-label="项目清理"]')
+    if (qa.mode === 'cancel') {
+      ;(
+        await wait('sessions', () => $('aside [aria-label="会话清单"]'))
+      ).click()
+      ;(await wait('open', () => $('.grouphead .softbtn'))).click()
+      await wait('root', () => test('root')?.value === qa.root)
+      test('scan').click()
+      const stop = await wait('cancel', () =>
+        [...document.querySelectorAll('button')].find(
+          (b) => b.textContent.trim() === '取消扫描',
+        ),
+      )
+      const at = performance.now()
+      stop.click()
+      await wait(
+        'cancelled',
+        () =>
+          $('.pc-alert')?.textContent.includes('已取消扫描') && !test('select'),
+      )
+      await report('stage-cancel-ms-' + Math.round(performance.now() - at))
+      await report('cancelled')
+    } else if (qa.mode === 'service') {
+      const button = (text) =>
+        [...document.querySelectorAll('button')].find(
+          (b) => b.textContent.trim() === text && !b.disabled,
+        )
+      ;(await wait('scope', () => button('监控范围'))).click()
+      await wait('sample', () => $('[aria-label="监控 隔离样例"]'))
+      for (const box of document.querySelectorAll('.source-option input')) {
+        if (box.checked !== box.getAttribute('aria-label').includes('隔离样例'))
+          box.click()
+      }
+      button('开始只读扫描').click()
+      ;(await wait('prefs', () => $('aside [aria-label="监控设置"]'))).click()
+      ;(await wait('service-panel', () => button('打开运行服务'))).click()
+      ;(await wait('start', () => button('启动隔离目标与对照服务'))).click()
+      const input = await wait('service-target', () =>
+        $('.resourceRow input:not(:disabled)'),
+      )
+      if (
+        input.checked ||
+        !input.closest('label').textContent.includes('目标服务') ||
+        !$('.resourceRow input:disabled')
+      )
+        throw Error()
+      input.click()
+      ;(await wait('service-preview', () => button('预览停止'))).click()
+      const confirm = await wait('service-confirm', () => button('确认执行'))
+      if (
+        !$('.previewItem').textContent.includes(
+          '/runs/' + qa.run + '/fixtures/',
+        ) ||
+        !$('.native-ops').textContent.includes('对照服务')
+      )
+        throw Error()
+      await report('stage-stopping')
+      confirm.click()
+      await wait(
+        'service-result',
+        () => $('.receipt .badge')?.textContent === '原进程已退出',
+      )
+      await report('stopped')
+    } else if (['watch', 'revoke', 'service', 'cancel'].includes(qa.mode)) {
+      const button = (text) =>
+        [...document.querySelectorAll('button')].find(
+          (b) => b.textContent.trim() === text && !b.disabled,
+        )
+      ;(
+        await wait('settings', () => $('aside [aria-label="监控设置"]'))
+      ).click()
+      const field = await wait('watch', () => $('.watch-panel input'))
+      if (qa.mode === 'revoke') {
+        await wait('report', () =>
+          $('.watch-panel').textContent.includes('登记后有变化'),
+        )
+        button('撤销监控').click()
+        await wait(
+          'revoked',
+          () => !$('.watch-panel code') && !button('撤销监控'),
+        )
+        await report('revoked')
+        return
+      }
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        'value',
+      ).set.call(field, qa.root)
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+      ;(await wait('register', () => button('添加监控'))).click()
+      ;(await wait('pause', () => button('暂停监控'))).click()
+      ;(await wait('resume', () => button('恢复监控'))).click()
+      await wait('active', () => button('暂停监控'))
+      const toggle = await wait('background', () =>
+        $('[aria-label="关窗后继续运行"]:not(:disabled)'),
+      )
+      if (toggle.getAttribute('aria-checked') !== 'true') toggle.click()
+      const close = await wait('close', () => button('关闭窗口，保留后台'))
+      await report('closing')
+      close.click()
+    } else if (['move', 'recommend', 'exclude'].includes(qa.mode)) {
+      await wait('welcome', () => $('.welcome-form'))
+      for (const box of document.querySelectorAll('.source-option input')) {
+        if (box.checked === box.getAttribute('aria-label').includes('隔离样例'))
+          box.click()
+      }
+      if (qa.mode !== 'move') {
+        await wait(
+          'auto',
+          () => $('[data-testid="scan-recommendations"]')?.checked,
+        )
+        return await recommendations()
+      }
+      $('.welcome-form .blackbtn').click()
+      await wait('sessions', () => project())
+      $('aside [aria-label="会话清单"]').click()
+      await wait(
+        'four',
+        () => document.querySelectorAll('.session.gridrow').length === 4,
+      )
+      const open = await wait('group', () => $('.grouphead .softbtn'))
+      open.click()
+      await wait('scope', () => test('root')?.value === qa.root)
+      test('scan').click()
+      const kind = await wait('kind', () => $('[aria-label="资源类型"]'))
+      kind.value = '发布包'
+      kind.dispatchEvent(new Event('change', { bubbles: true }))
+      await wait(
+        'filtered',
+        () =>
+          kind.value === '发布包' &&
+          document.querySelectorAll('.pc-row').length === 2 &&
+          [...document.querySelectorAll('.pc-row')].every((r) =>
+            r.textContent.includes('.dmg'),
+          ),
+      )
+      const box = await wait(
+        'select',
+        () => test('select') && !test('select').disabled && test('select'),
+      )
+      if (
+        box.checked ||
+        !box.closest('label').textContent.includes('lab-1.0.0.dmg')
+      )
+        throw Error()
+      box.click()
+      test('preview').click()
+      await wait(
+        'preview',
+        () => test('execute') && $('.pc-preview').textContent.includes(qa.root),
+      )
+      test('execute').click()
+      await wait('trash', () => test('restore'))
+      await report('moved')
+    } else {
+      ;(await wait('reopen', project)).click()
+      const restore = await wait('receipt', () => test('restore'))
+      if (
+        !restore
+          .closest('.pc-receipt')
+          .textContent.includes(qa.root + '/release/lab-1.0.0.dmg')
+      )
+        throw Error()
+      restore.click()
+      if (qa.mode === 'conflict') {
+        await wait('conflict', () =>
+          $('.pc-alert')?.textContent.includes('占用'),
+        )
+        await report('blocked')
+      } else {
+        await wait(
+          'restore',
+          () =>
+            $('#pc-result')?.textContent.includes('已恢复') && !test('restore'),
+        )
+        await report('restored')
+      }
+    }
+  } catch {
+    const issue =
+      $('.pc-alert,.pc-result .pc-receipt p,.native-ops .alert,.receipt .badge')
+        ?.textContent || 'no result'
+    await report(
+      'failed-' +
+        step +
+        ' ' +
+        issue.replaceAll(qa.root, '[fixture]').slice(0, 65),
+    )
+  }
+})()

@@ -1,0 +1,77 @@
+{
+  "host": "macOS 15.7.7 / Apple Silicon",
+  "target": "x86_64-pc-windows-gnullvm",
+  "profile": "release; tauri/custom-protocol",
+  "rust": "rustc 1.92.0 (ded5c06cf 2025-12-08)",
+  "toolchain": "LLVM-MinGW 20261202 UCRT",
+  "nativeWindowsExecution": "pending",
+  "pe": "PE32+ executable (GUI) x86-64, for MS Windows",
+  "archive": "Custodian-M1-windows-x64.zip",
+  "archiveSha256": "709a5e9cd6fd22d632fe5ed8ebd40df7c9f0f977032408aadb47004737392aa7",
+  "binaries": {
+    "custodian.exe": {
+      "sizeBytes": 13554176,
+      "sha256": "999f4f988bb7a77ee756a85c38d89a69eab0391a30bc920d8c9a7f468f779cd6",
+      "imports": [
+        "KERNEL32.dll",
+        "WebView2Loader.dll",
+        "advapi32.dll",
+        "api-ms-win-core-synch-l1-2-0.dll",
+        "api-ms-win-core-winrt-error-l1-1-0.dll",
+        "api-ms-win-crt-environment-l1-1-0.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-locale-l1-1-0.dll",
+        "api-ms-win-crt-math-l1-1-0.dll",
+        "api-ms-win-crt-private-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll",
+        "api-ms-win-crt-time-l1-1-0.dll",
+        "api-ms-win-crt-utility-l1-1-0.dll",
+        "bcryptprimitives.dll",
+        "combase.dll",
+        "comctl32.dll",
+        "dwmapi.dll",
+        "gdi32.dll",
+        "imm32.dll",
+        "iphlpapi.dll",
+        "libunwind.dll",
+        "msimg32.dll",
+        "ntdll.dll",
+        "ole32.dll",
+        "oleaut32.dll",
+        "pdh.dll",
+        "shell32.dll",
+        "shlwapi.dll",
+        "user32.dll",
+        "userenv.dll",
+        "ws2_32.dll"
+      ]
+    },
+    "WebView2Loader.dll": {
+      "sizeBytes": 160880,
+      "sha256": "86545b66cdb0603bc26b626fb9ad610cb6e71f28d468f5ea66df23b03dda96d5",
+      "imports": [
+        "ADVAPI32.dll",
+        "KERNEL32.dll",
+        "ole32.dll"
+      ]
+    },
+    "libunwind.dll": {
+      "sizeBytes": 177152,
+      "sha256": "4d4ea33fd984ac5fdaa98415bb72ef60cdb77a1a7ae974037e6b696a6c0d4836",
+      "imports": [
+        "KERNEL32.dll",
+        "api-ms-win-crt-convert-l1-1-0.dll",
+        "api-ms-win-crt-environment-l1-1-0.dll",
+        "api-ms-win-crt-filesystem-l1-1-0.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-locale-l1-1-0.dll",
+        "api-ms-win-crt-private-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll"
+      ]
+    }
+  }
+}
