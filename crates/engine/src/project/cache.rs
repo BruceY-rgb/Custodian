@@ -460,5 +460,6 @@ pub(super) fn candidate(
             sources,
             directories: before,
         }),
+        folder: None,
     })
 }

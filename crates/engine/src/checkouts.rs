@@ -41,7 +41,6 @@ fn line(path: &Path, root: &fs::Metadata) -> Option<String> {
 
 // A linked checkout may be the only path in an agent record. Inspect
 // its local marker without following the pointer into another project.
-#[cfg(target_os = "macos")]
 pub(super) fn linked_target(root: &Path) -> Option<PathBuf> {
     root.symlink_metadata()
         .ok()

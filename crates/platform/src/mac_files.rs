@@ -19,6 +19,7 @@ extern "C" {
     fn custodian_mac_trash(
         path: *const libc::c_char,
         fd: libc::c_int,
+        directory: libc::c_int,
         result: *mut libc::c_char,
         capacity: usize,
         error: *mut libc::c_char,
@@ -192,7 +193,19 @@ fn recycle_selected(
     let file = verify(&parent, &name, expected)?;
     let root_key = platform.directory_key(root)?;
     let parent_key = key(&parent)?;
-    let before_bytes = available(&parent)?;
+    trash(platform, path, &parent, &file, false, root_key, parent_key)
+}
+
+fn trash(
+    platform: &dyn Platform,
+    path: &Path,
+    parent: &File,
+    file: &File,
+    folder: bool,
+    root_key: String,
+    parent_key: String,
+) -> PResult<RecycleResult> {
+    let before_bytes = available(parent)?;
     let before_ms = now();
     let mut location = [0i8; libc::PATH_MAX as usize];
     let mut error = [0i8; 2048];
@@ -200,6 +213,7 @@ fn recycle_selected(
         custodian_mac_trash(
             c(path.as_os_str())?.as_ptr(),
             file.as_raw_fd(),
+            folder.into(),
             location.as_mut_ptr(),
             location.len(),
             error.as_mut_ptr(),
@@ -224,9 +238,131 @@ fn recycle_selected(
         token,
         before_bytes,
         before_ms,
-        after_bytes: available(&parent)?,
+        after_bytes: available(parent)?,
         after_ms: now(),
     })
+}
+
+/// A second boundary, independent of the engine: only named build folders and
+/// worktrees kept by an agent can ever be moved as a whole.
+fn folder_entry(root: &Path, path: &Path) -> PResult<(File, CString)> {
+    if root.parent().is_none() || root.canonicalize().map_err(err)? != root {
+        return Err("项目目录已变化".into());
+    }
+    let relative = path.strip_prefix(root).map_err(err)?;
+    let name = relative.file_name().ok_or("缺少文件夹名")?;
+    let agent = path.ancestors().skip(1).take(2).any(|p| {
+        p.file_name() == Some(OsStr::new("worktrees"))
+            && p.parent()
+                .and_then(Path::file_name)
+                .is_some_and(|n| n == ".claude" || n == ".codex")
+    });
+    let build = matches!(name.to_str(), Some("target" | ".next"));
+    if !build && !(agent && relative.components().count() == 1) {
+        return Err("文件夹超出限定范围".into());
+    }
+    let mut dir = directory(root)?;
+    for part in relative.parent().ok_or("缺少项目目录")?.iter() {
+        dir = open_at(&dir, &c(part)?, libc::O_DIRECTORY | libc::O_RDONLY)?;
+    }
+    Ok((dir, c(name)?))
+}
+
+pub(super) fn recycle_folder(
+    platform: &dyn Platform,
+    root: &Path,
+    path: &Path,
+    expected: &str,
+    root_key: &str,
+    parent_key: &str,
+) -> PResult<RecycleResult> {
+    let (parent, name) = folder_entry(root, path)?;
+    let folder = open_at(&parent, &name, libc::O_DIRECTORY | libc::O_RDONLY)?;
+    if platform.directory_key(root)? != root_key
+        || key(&parent)? != parent_key
+        || key(&folder)? != expected
+    {
+        return Err("文件夹或所在目录已变化".into());
+    }
+    trash(
+        platform,
+        path,
+        &parent,
+        &folder,
+        true,
+        root_key.into(),
+        parent_key.into(),
+    )
+}
+
+pub(super) fn restore_folder(
+    platform: &dyn Platform,
+    root: &Path,
+    path: &Path,
+    expected: &str,
+    token: &str,
+) -> PResult<()> {
+    let (parent, name) = folder_entry(root, path)?;
+    let token: Value = serde_json::from_str(token).map_err(err)?;
+    let location = PathBuf::from(token["location"].as_str().ok_or("缺少废纸篓位置")?);
+    if token["platform"] != "macos"
+        || token["rootKey"] != platform.directory_key(root)?
+        || token["parentKey"] != key(&parent)?
+        || token["sourcePath"] != json!(path)
+        || token["trashDirectoryKey"]
+            != platform.directory_key(location.parent().ok_or("缺少废纸篓目录")?)?
+    {
+        return Err("恢复目的地与回执不符".into());
+    }
+    if platform.directory_key(&location)? != expected {
+        return Err("废纸篓中的文件夹已变化".into());
+    }
+    checked(unsafe {
+        libc::renameatx_np(
+            libc::AT_FDCWD,
+            c(location.as_os_str())?.as_ptr(),
+            parent.as_raw_fd(),
+            name.as_ptr(),
+            libc::RENAME_EXCL,
+        )
+    })?;
+    if key(&open_at(&parent, &name, libc::O_DIRECTORY | libc::O_RDONLY)?)? != expected {
+        return Err("恢复后的文件夹身份不符，请手动核对".into());
+    }
+    Ok(())
+}
+
+/// APFS clones share blocks. Only the private part is freed with this file.
+pub(super) fn exclusive_bytes(path: &Path) -> Option<u64> {
+    #[repr(C)]
+    struct Request {
+        count: u16,
+        reserved: u16,
+        groups: [u32; 5],
+    }
+    const PRIVATE_SIZE: u32 = 0x8; // ATTR_CMNEXT_PRIVATESIZE
+    const NO_FOLLOW: u64 = 0x1; // FSOPT_NOFOLLOW
+    const EXTENDED: u64 = 0x20; // FSOPT_ATTR_CMN_EXTENDED
+    let mut request = Request {
+        count: 5,
+        reserved: 0,
+        groups: [0, 0, 0, 0, PRIVATE_SIZE],
+    };
+    let mut reply = [0u8; 16];
+    let name = c(path.as_os_str()).ok()?;
+    let rc = unsafe {
+        libc::getattrlist(
+            name.as_ptr(),
+            (&mut request as *mut Request).cast(),
+            reply.as_mut_ptr().cast(),
+            reply.len(),
+            (NO_FOLLOW | EXTENDED) as _,
+        )
+    };
+    if rc != 0 || u32::from_ne_bytes(reply[..4].try_into().ok()?) < 12 {
+        return None;
+    }
+    u64::try_from(i64::from_ne_bytes(reply[4..12].try_into().ok()?)).ok()
 }
 
 struct Entry {

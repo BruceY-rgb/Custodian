@@ -136,7 +136,7 @@ export function Welcome({
                   onChange={(e) => setRecommend(e.target.checked)}
                 />
                 <span>
-                  自动查找旧安装包和可再生成的缓存
+                  自动查找旧安装包、构建产物和闲置工作树
                   <small>
                     核对缓存时会在本机计算源文件指纹，不保存源码。
                   </small>

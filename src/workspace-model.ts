@@ -74,6 +74,10 @@ export interface RecommendationPlan {
     reason: string
     kind: string
     selectable: boolean
+    /** False when the person has to opt in, such as an idle worktree. */
+    suggested?: boolean
+    project?: string
+    branch?: string | null
   }[]
   bytes: number
 }

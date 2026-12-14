@@ -1,5 +1,5 @@
 // Foundation returns the exact resulting URL, including collision-renamed items.
-// Only the selected ordinary file is sent to Finder. No Trash enumeration.
+// Only the selected ordinary file or verified folder is sent to Finder. No Trash enumeration.
 #import <Foundation/Foundation.h>
 #import <AppKit/NSWorkspace.h>
 #import <sys/stat.h>
@@ -9,17 +9,17 @@
 #import <stdio.h>
 #import <string.h>
 
-int custodian_mac_trash(const char *name, int verified_fd, char *result, size_t capacity,
+int custodian_mac_trash(const char *name, int verified_fd, int directory, char *result, size_t capacity,
                         char *error, size_t error_capacity) {
     @autoreleasepool {
         NSFileManager *manager = [NSFileManager defaultManager];
-        NSURL *input = [NSURL fileURLWithFileSystemRepresentation:name isDirectory:NO relativeToURL:nil];
+        NSURL *input = [NSURL fileURLWithFileSystemRepresentation:name isDirectory:directory != 0 relativeToURL:nil];
         NSURL *ref = input.fileReferenceURL;
         struct stat target, resolved;
         const char *resolved_path = ref.filePathURL.fileSystemRepresentation;
         if (!resolved_path || strcmp(resolved_path, name) != 0
             || fstat(verified_fd, &target) || lstat(resolved_path, &resolved)
-            || !S_ISREG(resolved.st_mode) || resolved.st_nlink != 1
+            || (directory ? !S_ISDIR(resolved.st_mode) : (!S_ISREG(resolved.st_mode) || resolved.st_nlink != 1))
             || resolved.st_dev != target.st_dev || resolved.st_ino != target.st_ino) {
             snprintf(error, error_capacity, "原文件引用已变化");
             return -1;

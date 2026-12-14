@@ -2,6 +2,8 @@
 use super::*;
 #[cfg(unix)]
 mod cache;
+#[cfg(unix)]
+mod folder;
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 struct Target {
@@ -19,6 +21,10 @@ struct Target {
     #[cfg(unix)]
     #[serde(skip)]
     cache_guard: Option<cache::Guard>,
+    // Persisted so a later restore knows the entry is a directory.
+    #[cfg(unix)]
+    #[serde(default)]
+    folder: Option<folder::Folder>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -44,6 +50,34 @@ impl Target {
     fn path(&self) -> PathBuf {
         self.root.join(&self.relative)
     }
+    fn is_folder(&self) -> bool {
+        #[cfg(unix)]
+        {
+            self.folder.is_some()
+        }
+        #[cfg(not(unix))]
+        {
+            false
+        }
+    }
+    fn moved_note(&self) -> &'static str {
+        #[cfg(unix)]
+        match &self.folder {
+            Some(f) if f.worktree => {
+                return "分支和提交仍在原仓库。清空废纸篓后，可在原仓库运行 git worktree prune 清除登记。"
+            }
+            Some(_) => return "下次构建会重新生成。如果原位置已有新文件夹，将无法直接恢复。",
+            None => {}
+        }
+        "已核对系统返回位置。可用空间变化是卷观测值，未必来自本次操作。"
+    }
+    fn restored_note(&self) -> &'static str {
+        if self.is_folder() {
+            "已在原路径复核文件夹身份，未逐个核对里面的文件"
+        } else {
+            "已在原路径复核文件身份和内容"
+        }
+    }
     fn receipt(&self, key: &str, status: &str, reason: &str) -> Value {
         json!({"id":key,"path":self.path(),"bytes":self.allocated,"at":now(),
         "status":status,"reason":reason,"canRestore":false})
@@ -64,7 +98,7 @@ mod inventory {
     use super::*;
     use std::{os::unix::fs::MetadataExt, process::Command};
 
-    fn root_check(root: &Path) -> PResult<u64> {
+    pub(super) fn root_check(root: &Path) -> PResult<u64> {
         if !root.is_absolute()
             || root.starts_with("/System")
             || root.starts_with("/Library")
@@ -323,6 +357,7 @@ mod inventory {
             change_time: (target.ctime(), target.ctime_nsec()),
             guard: Some(guard),
             cache_guard: None,
+            folder: None,
         })
     }
 
@@ -415,8 +450,18 @@ mod inventory {
         let mut retained = vec![];
         let mut inspected = 0;
         let (mut skipped, mut limited, mut index_only) = (false, false, false);
+        let mut usage_unknown = false;
         let mut budget = 2u64 * 1024 * 1024 * 1024;
         let mut bytes = 0;
+        // One sample for the scan. Every move samples again.
+        let usage = folder::Usage::sample();
+        let mut activity = std::collections::BTreeMap::<PathBuf, i64>::new();
+        for row in scan["rows"].as_array().into_iter().flatten() {
+            if let (Some(cwd), Some(at)) = (row["cwd"].as_str(), row["activity"].as_i64()) {
+                let last = activity.entry(cwd.into()).or_default();
+                *last = at.max(*last);
+            }
+        }
         'projects: for row in scan["rows"].as_array().ok_or("缺少会话列表")? {
             check()?;
             let (Some(path), Some(key)) = (row["projectPath"].as_str(), row["projectKey"].as_str())
@@ -477,6 +522,28 @@ mod inventory {
             };
             skipped |= partial;
             inspected_roots.push(root);
+            match &usage {
+                Ok(usage) => {
+                    let result = folder::collect(
+                        platform,
+                        root,
+                        &activity,
+                        usage,
+                        &mut retained,
+                        check,
+                        &mut |item| {
+                            if files.insert(item.target.identity.key.clone()) {
+                                bytes += item.target.allocated;
+                                selection.candidates.push((item.row, item.target));
+                                report(inspected_roots.len(), selection.candidates.len(), bytes);
+                            }
+                        },
+                    );
+                    check()?;
+                    skipped |= result.is_err();
+                }
+                Err(_) => usage_unknown = true,
+            }
             for path in paths {
                 check()?;
                 if inspected >= 64 {
@@ -535,6 +602,9 @@ mod inventory {
         if skipped {
             warnings.push("部分会话缺少可核实的本地 Git 主目录，或检查目录受限，已跳过。");
         }
+        if usage_unknown {
+            warnings.push("无法核实文件是否正在使用，构建产物和工作树全部保留。");
+        }
         if limited {
             warnings.push("达到自动检查上限，未检查的项目和文件全部保留。可单独盘点项目。");
         }
@@ -550,6 +620,25 @@ mod inventory {
         let mut report = json!({"id":selection.inventory,"items":items,"projects":inspected_roots.len(),"bytes":bytes,
             "protected":retained.len(),"retained":retained,"inspectedRoots":inspected_roots,"linkedRoots":linked,"warnings":warnings});
         super::super::resources::annotate(scan, &mut report, &markers, check)?;
+        // Folder rules already explain these entries more precisely.
+        let explained: HashSet<String> = report["items"]
+            .as_array()
+            .into_iter()
+            .chain(report["retained"].as_array())
+            .flatten()
+            .filter_map(|r| match r["location"].as_str() {
+                Some(location) => Some(location.to_owned()),
+                None => Some(format!("{}/{}", r["root"].as_str()?, r["path"].as_str()?)),
+            })
+            .collect();
+        if let Some(rows) = report["observed"].as_array_mut() {
+            rows.retain(|r| {
+                let path = r["location"].as_str().map(str::to_owned).or_else(|| {
+                    Some(format!("{}/{}", r["root"].as_str()?, r["path"].as_str()?))
+                });
+                !path.is_some_and(|p| explained.contains(&p))
+            });
+        }
         Ok(report)
     }
 
@@ -843,9 +932,34 @@ impl Engine {
             Err("项目盘点优先在 macOS 验证".into())
         }
     }
+    fn recycle_target(&self, t: &Target) -> PResult<RecycleResult> {
+        if t.is_folder() {
+            return self.platform.recycle_folder(
+                &t.root,
+                &t.path(),
+                &t.identity.key,
+                &t.root_key,
+                &t.parent_key,
+            );
+        }
+        self.platform
+            .recycle_release(&t.root, &t.path(), &t.identity, &t.root_key, &t.parent_key)
+    }
+    fn restore_target(&self, t: &Target, token: &str) -> PResult<()> {
+        if t.is_folder() {
+            return self
+                .platform
+                .restore_folder(&t.root, &t.path(), &t.identity.key, token);
+        }
+        self.platform
+            .restore_release(&t.root, &t.path(), &t.identity, token)
+    }
     fn verify_artifact(&self, target: &Target) -> PResult<()> {
         #[cfg(unix)]
         {
+            if let Some(folder) = &target.folder {
+                return folder::verify(self.platform.as_ref(), target, folder);
+            }
             let actual = inventory::candidate(
                 self.platform.as_ref(),
                 &target.root,
@@ -951,18 +1065,12 @@ impl Engine {
             let mut token = None;
             let (state, receipt) = match self.verify_artifact(&target) {
                 Err(reason) => ("skipped", target.receipt(&key, "已跳过", &reason)),
-                Ok(()) => match self.platform.recycle_release(
-                    &target.root,
-                    &target.path(),
-                    &target.identity,
-                    &target.root_key,
-                    &target.parent_key,
-                ) {
+                Ok(()) => match self.recycle_target(&target) {
                     Ok(result) => {
                         let mut row = target.receipt(
                             &key,
                             "已移入废纸篓",
-                            "已核对系统返回位置。可用空间变化是卷观测值，未必来自本次操作。",
+                            target.moved_note(),
                         );
                         row["freeDelta"] =
                             json!(result.after_bytes as i64 - result.before_bytes as i64);
@@ -1017,13 +1125,11 @@ impl Engine {
         {
             return Err("回执状态改变".into());
         }
-        let result = self
-            .platform
-            .restore_release(&t.root, &t.path(), &t.identity, &token);
+        let result = self.restore_target(&t, &token);
         let (state, mut row) = match result {
             Ok(()) => (
                 "restored",
-                t.receipt(&receipt_id, "已恢复", "已在原路径复核文件身份和内容"),
+                t.receipt(&receipt_id, "已恢复", t.restored_note()),
             ),
             Err(reason) => ("unknown", t.receipt(&receipt_id, "待核实", &reason)),
         };

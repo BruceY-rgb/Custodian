@@ -40,10 +40,20 @@ export function matchesSelection(
 
 type Row = RecommendationPlan['items'][number]
 function category(item: Row): keyof typeof about {
-  return item.kind === '编译缓存' ? '编译缓存' : '旧安装包'
+  return item.kind in about ? (item.kind as keyof typeof about) : '旧安装包'
 }
 
 const about = {
+  构建产物: {
+    icon: 'stack',
+    text: '由构建工具生成，代码不受影响。',
+    risk: '下次构建会重新生成，首次会慢一些',
+  },
+  闲置工作树: {
+    icon: 'branch',
+    text: 'Agent 创建的项目副本，没有改动，提交都已推送。',
+    risk: '超过 7 天没用，继续那项工作前需要恢复',
+  },
   旧安装包: {
     icon: 'disk',
     text: '项目里已有当前版本的安装包。',
@@ -155,16 +165,25 @@ function Preserved({ rows, scans }: { rows: Observation[]; scans: Scan[] }) {
 
 // Exclusions are presentation preferences only. Each new inventory
 // still requires a fresh, exact-ID preview before execution.
-export type Exclusions = { kinds: Set<string>; files: Set<string> }
+export type Exclusions = {
+  kinds: Set<string>
+  files: Set<string>
+  /** Opt-ins by scan-local ID, so a rescan never remembers an approval. */
+  picked: Set<string>
+}
 export const emptyExclusions = (): Exclusions => ({
   kinds: new Set(),
   files: new Set(),
+  picked: new Set(),
 })
 const fileKey = (row: Row) => JSON.stringify([row.root, row.kind, row.path])
 export function chosen(rows: Row[], skip: Exclusions) {
   return rows.filter(
     (r) =>
-      r.selectable && !skip.kinds.has(r.kind) && !skip.files.has(fileKey(r)),
+      r.selectable &&
+      !skip.kinds.has(r.kind) &&
+      !skip.files.has(fileKey(r)) &&
+      (r.suggested !== false || skip.picked.has(r.id)),
   )
 }
 export function toggleRows(
@@ -176,6 +195,7 @@ export function toggleRows(
 ): Exclusions {
   const kinds = new Set(skip.kinds)
   const files = new Set(skip.files)
+  const picked = new Set(skip.picked)
   const kind = rows[0].kind
   if (whole) {
     if (checked) kinds.delete(kind)
@@ -184,10 +204,15 @@ export function toggleRows(
     for (const row of all) if (row.kind === kind) files.add(fileKey(row))
   }
   for (const row of rows) {
-    if (checked) files.delete(fileKey(row))
-    else files.add(fileKey(row))
+    if (checked) {
+      files.delete(fileKey(row))
+      if (row.suggested === false) picked.add(row.id)
+    } else {
+      files.add(fileKey(row))
+      picked.delete(row.id)
+    }
   }
-  return { kinds, files }
+  return { kinds, files, picked }
 }
 
 function Review({
@@ -282,8 +307,8 @@ function Review({
         if (!lock.current) close()
       }}
     >
-      <h2 id="rec-title">确认要清理的文件</h2>
-      <p>取消勾选即可保留。移入废纸篓后仍可恢复，清空后才会释放空间。</p>
+      <h2 id="rec-title">确认要清理的内容</h2>
+      <p>只会处理勾选的项目。移入废纸篓后仍可恢复，清空后才会释放空间。</p>
       <div className="pc-rows">
         {categories.map(({ rows, label, total }) => {
           const selected = rows.filter((row) => ids.has(row.id)).length
@@ -325,10 +350,14 @@ function Review({
                   />
                   <span>
                     <strong>{item.path.split('/').pop()}</strong>{' '}
-                    <small>{item.root.split('/').pop()}</small>
+                    <small>
+                      {(item.project ?? item.root).split('/').pop()}
+                      {item.branch && ' · ' + item.branch}
+                    </small>
                     <code dir="ltr">
                       {item.root}/{item.path}
                     </code>
+                    {item.suggested != null && <small>{item.reason}</small>}
                   </span>
                   <b>{bytes(item.bytes)}</b>
                 </label>
@@ -552,6 +581,9 @@ export function CleanupSuggestions({
   const selected = chosen(items, skip)
   const count = selected.length
   const total = selected.reduce((n, row) => n + row.bytes, 0)
+  const found = items.reduce((n, row) => n + row.bytes, 0)
+  // Nothing is preselected, as opposed to everything being skipped by hand.
+  const optional = !count && !chosen(items, emptyExclusions()).length
   const categories = groups(items)
   const retained = [...(data.retained ?? []), ...(data.observed ?? [])]
   return (
@@ -560,8 +592,8 @@ export function CleanupSuggestions({
         <Orb state="found">
           {items.length ? (
             <>
-              <b>{bytes(total)}</b>
-              <small>可清理</small>
+              <b>{bytes(count ? total : found)}</b>
+              <small>{count ? '可清理' : '可选择'}</small>
             </>
           ) : (
             <Glyph name={data.projects ? 'check' : 'folder'} />
@@ -572,7 +604,9 @@ export function CleanupSuggestions({
             {count
               ? '可以清理 ' + bytes(total)
               : items.length
-                ? '已全部跳过，未选择文件'
+                ? optional
+                  ? '找到 ' + bytes(found) + '，由你决定是否清理'
+                  : '已全部跳过，未选择文件'
                 : data.warnings.length
                   ? '已核实的范围内没有可清理的文件'
                   : data.projects
@@ -581,8 +615,11 @@ export function CleanupSuggestions({
           </h1>
           <p>
             已检查 {data.projects} 个项目
-            {count > 0 && '，选中 ' + count + ' 个文件'}
-            。源码、会话和项目副本会保留，程序不会被停止。
+            {count > 0 && '，选中 ' + count + ' 项'}
+            {found > total &&
+              count > 0 &&
+              '，另有 ' + bytes(found - total) + ' 可自行选择'}
+            。源码、会话和有改动的工作树会保留，程序不会被停止。
           </p>
           {issue && <p role="status">{issue}</p>}
           <div className="care-buttons">
@@ -641,7 +678,11 @@ export function CleanupSuggestions({
                 <footer>
                   <small>
                     {n === 0
-                      ? '已跳过 ' + rows.length + ' 项'
+                      ? (rows.some((r) => r.suggested !== false)
+                          ? '已跳过 '
+                          : '未选择 ') +
+                        rows.length +
+                        ' 项'
                       : '已选 ' + n + '/' + rows.length + ' 项'}
                   </small>
                   <button

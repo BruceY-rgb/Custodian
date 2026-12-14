@@ -155,6 +155,25 @@ impl Platform for NativePlatform {
         mac_files::restore_release(self, root, path, expected, token)
     }
     #[cfg(target_os = "macos")]
+    fn recycle_folder(
+        &self,
+        root: &Path,
+        path: &Path,
+        key: &str,
+        root_key: &str,
+        parent_key: &str,
+    ) -> PResult<RecycleResult> {
+        mac_files::recycle_folder(self, root, path, key, root_key, parent_key)
+    }
+    #[cfg(target_os = "macos")]
+    fn restore_folder(&self, root: &Path, path: &Path, key: &str, token: &str) -> PResult<()> {
+        mac_files::restore_folder(self, root, path, key, token)
+    }
+    #[cfg(target_os = "macos")]
+    fn exclusive_bytes(&self, path: &Path) -> Option<u64> {
+        mac_files::exclusive_bytes(path)
+    }
+    #[cfg(target_os = "macos")]
     fn recycle(&self, root: &Path, path: &Path, expected: &FileIdentity) -> PResult<RecycleResult> {
         mac_files::recycle(self, root, path, expected)
     }

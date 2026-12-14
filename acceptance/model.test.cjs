@@ -246,7 +246,7 @@ test('real cleanup results do not contradict fixture metrics or offer a stale pl
     render('CleanupSuggestions', { data }) +
     ' ' +
     render('Overview', { scan: snapshot, snapshot: null })
-  assert.match(view, /可以清理 1 MiB .*选中 1 个文件/)
+  assert.match(view, /可以清理 1 MiB .*选中 1 项/)
   assert.match(view, /仅覆盖部分项目/)
   assert.match(view, /会话扫描覆盖/)
   assert.doesNotMatch(
@@ -377,7 +377,7 @@ test('mixed recommendations separate programs and retained files from move targe
   const text = render('CleanupSuggestions', { data })
   for (const expected of [
     '可以清理 3 KiB',
-    '选中 2 个文件',
+    '选中 2 项',
     '编译缓存 1 KiB',
     '旧安装包 2 KiB',
     '已保留 3 项',
@@ -446,6 +446,49 @@ test('remember skips, never approvals, across refreshed IDs and same-name projec
     chosen([...items, { ...cache, selectable: false }], skip),
     items,
   )
+})
+
+test('optional folders need an explicit pick that a rescan forgets', () => {
+  const { chosen, toggleRows, emptyExclusions } = ui.exports
+  const tree = {
+    id: 'w1',
+    root: '/lab/.claude/worktrees',
+    path: 'fix',
+    project: '/lab/app',
+    branch: 'claude/fix',
+    kind: '闲置工作树',
+    reason: '30 天前用过，没有改动，提交都已推送。分支会保留。',
+    bytes: 2048,
+    selectable: true,
+    suggested: false,
+  }
+  const build = {
+    ...tree,
+    id: 'b1',
+    root: '/lab/app',
+    path: '.next',
+    kind: '构建产物',
+    bytes: 1024,
+    suggested: true,
+  }
+  const items = [tree, build]
+  assert.deepEqual(chosen(items, emptyExclusions()), [build])
+  const picked = toggleRows(items, emptyExclusions(), [tree], true, true)
+  assert.deepEqual(chosen(items, picked), items)
+  const rescanned = items.map((r) => ({ ...r, id: r.id + 'new' }))
+  assert.deepEqual(chosen(rescanned, picked), [rescanned[1]])
+  const data = { id: 'i', projects: 1, protected: 0, warnings: [], bytes: 0 }
+  const view = (items) =>
+    render('CleanupSuggestions', {
+      data: { ...data, items },
+      refresh() {},
+      invalidate() {},
+      manual() {},
+    })
+  assert.match(view(items), /可以清理 1 KiB.*另有 2 KiB 可自行选择/)
+  assert.match(view([tree]), /找到 2 KiB，由你决定是否清理/)
+  assert.match(view([tree]), /未选择 1 项/)
+  assert.doesNotMatch(view([tree]), /已全部跳过/)
 })
 
 test('port observations require same scope, project, complete samples and exact process identity', () => {

@@ -92,6 +92,24 @@ pub trait Platform: Send + Sync {
     ) -> PResult<()> {
         Err("该平台未验证发布包恢复".into())
     }
+    /// Moves one verified build folder or agent worktree to the Trash.
+    fn recycle_folder(
+        &self,
+        _root: &Path,
+        _path: &Path,
+        _key: &str,
+        _root_key: &str,
+        _parent_key: &str,
+    ) -> PResult<RecycleResult> {
+        Err("该平台未验证文件夹回收".into())
+    }
+    fn restore_folder(&self, _root: &Path, _path: &Path, _key: &str, _token: &str) -> PResult<()> {
+        Err("该平台未验证文件夹恢复".into())
+    }
+    /// Bytes that deleting this file alone would free, when the volume can tell.
+    fn exclusive_bytes(&self, _path: &Path) -> Option<u64> {
+        None
+    }
     fn session_processes(
         &self,
         _rows: &[Value],
