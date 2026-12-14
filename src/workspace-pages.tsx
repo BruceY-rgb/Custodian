@@ -1,5 +1,6 @@
 import { type CSSProperties, useState } from 'react'
 import { Glyph, SourceMark } from './glyph'
+import { Orb } from './care'
 import {
   bytes,
   time,
@@ -33,70 +34,87 @@ export function Brand() {
 export function Welcome({
   ws,
   platform,
-  busy,
+  notice,
   scan,
   skip,
-  cancelRecommendations,
   chooseFolder,
   suggested = true,
 }: {
   ws: Workspace
   platform: string
-  busy: boolean
+  notice?: string
   scan: (scope: string[], recommendations: boolean) => void
   chooseFolder?: () => void
   suggested?: boolean
-  cancelRecommendations?: () => void
-  skip: () => void
+  skip?: () => void
 }) {
   const sources = ws.sources.map((s) => s.name)
   const available = sources.filter((name) => name !== fixtureName)
+  const mac = platform === 'macOS'
   const [scope, select] = useState(
     ws.scans[0]?.scope.filter((name) => sources.includes(name)) ??
-      (available.length && platform === 'macOS' ? available : [fixtureName]),
+      (mac ? available : [fixtureName]),
   )
   const [recommend, setRecommend] = useState(suggested)
-  const live =
-    platform === 'macOS' && scope.some((name) => name !== fixtureName)
+  const live = mac && scope.some((name) => name !== fixtureName)
   return (
     <main className="welcome">
       <div className="welcome-wrap">
         <header className="welcome-bar" data-tauri-drag-region>
           <Brand />
-          <span className="welcome-env">
-            <span className="envlabel">本机工作空间</span>
-            <label>{platform}</label>
-          </span>
         </header>
-        <div className="welcome-grid">
-          <section className="welcome-cover">
-            <p className="hero-kicker">
-              <Glyph name="scan" /> 本机工作空间 · 监控范围
+        <section className="welcome-form care-stage">
+          <Orb state="ready">
+            <Glyph name="scan" />
+          </Orb>
+          <h1>看看 Agent 留下了什么</h1>
+          <p>
+            {scope.length
+              ? '将检查 ' + scope.join('、') + '。'
+              : available.length
+                ? '请至少选择一个要检查的工具。'
+                : '没有发现 Codex 或 Claude Code，可以直接选择项目文件夹。'}
+            {live && recommend && '扫描后先看建议，确认前不移动文件。'}
+          </p>
+          {notice && (
+            <p role="status" className="care-notice">
+              {notice}
             </p>
-            <h1>
-              看看哪些文件
-              <br />
-              <em>可以清理</em>。
-            </h1>
-            <p className="welcome-lead">
-              读取所选工具的会话标题、关联项目和最近活动。
-              {live && recommend && '扫描后先看建议，确认前不移动文件。'}
-            </p>
-          </section>
-          <section className="welcome-form">
-            <h2>本机发现的工具</h2>
+          )}
+          <div className="care-buttons">
+            <button
+              className="blackbtn care-go"
+              disabled={!scope.length}
+              onClick={() => scan(scope, live && recommend)}
+            >
+              开始扫描
+            </button>
+            {skip && (
+              <button className="bare-action" onClick={skip}>
+                返回
+              </button>
+            )}
+          </div>
+          <details
+            className="care-options"
+            open={ws.scans.length > 0 || !scope.length}
+          >
+            <summary>自定义检查范围</summary>
             <div className="source-list">
               {ws.sources.map((s) => (
                 <label className="source-option" key={s.name}>
                   <SourceMark name={s.name} />
                   <span className="source-details">
                     <strong>{s.name}</strong>
-                    <small>{s.path}</small>
+                    <small>
+                      {s.name === fixtureName
+                        ? '开发验证用，会创建测试文件'
+                        : s.path}
+                    </small>
                   </span>
                   <input
                     aria-label={'监控 ' + s.name}
                     type="checkbox"
-                    disabled={busy}
                     checked={scope.includes(s.name)}
                     onChange={(e) =>
                       select(
@@ -114,73 +132,30 @@ export function Welcome({
                 <input
                   data-testid="scan-recommendations"
                   type="checkbox"
-                  disabled={busy}
                   checked={recommend}
                   onChange={(e) => setRecommend(e.target.checked)}
                 />
                 <span>
                   自动查找旧安装包和可再生成的缓存
                   <small>
-                    检查关联项目中的安装包、配置、缓存、目录名称和副本登记。核对缓存时会在本机计算源文件指纹，不保存源码。
+                    核对缓存时会在本机计算源文件指纹，不保存源码。
                   </small>
                 </span>
               </label>
             )}
-            <p className="welcome-help">
-              <Glyph name="lock" />{' '}
-              {scope.includes(fixtureName)
-                ? '隔离样例会创建测试文件，单独体验，不计入真实项目建议。'
-                : '程序与端口只作本机观察。仅在本窗口内复用检查范围。'}
-            </p>
-            {platform === 'macOS' && (
+            {mac && (
               <button
                 type="button"
                 data-testid="welcome-folder"
                 className="softbtn rec-folder"
-                disabled={busy}
                 onClick={chooseFolder}
               >
                 <Glyph name="folder" />
                 自己选一个项目文件夹
               </button>
             )}
-            <div className="welcome-actions">
-              {busy && live && recommend ? (
-                <button className="bare-action" onClick={cancelRecommendations}>
-                  跳过项目检查
-                </button>
-              ) : (
-                <button className="bare-action" disabled={busy} onClick={skip}>
-                  稍后配置
-                </button>
-              )}
-              <button
-                className="blackbtn"
-                disabled={busy || !scope.length}
-                onClick={() => scan(scope, live && recommend)}
-              >
-                {busy ? '正在只读扫描…' : '开始只读扫描'}
-              </button>
-            </div>
-          </section>
-          <aside className="dock-preview">
-            <div className="dock-head">
-              <h2>监控范围预览</h2>
-              <span className="dock-count">
-                {scope.length} / {ws.sources.length}
-              </span>
-            </div>
-            {ws.sources.map((s) => (
-              <div className="dock-channel" key={s.name}>
-                <span className={scope.includes(s.name) ? '' : 'off'}>
-                  <i />
-                  {s.name}
-                </span>
-                <small>{scope.includes(s.name) ? '纳入扫描' : '已排除'}</small>
-              </div>
-            ))}
-          </aside>
-        </div>
+          </details>
+        </section>
       </div>
     </main>
   )

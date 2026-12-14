@@ -19,7 +19,7 @@
   const report = message => fetch('/result', {method: 'POST', body: message})
   const dialog = () => $('dialog[open]')
   async function ready() {
-    await wait(() => enabled(button(document, '重新只读扫描')), 'workspace still scanning')
+    await wait(() => enabled(button(document, '重新扫描')), 'workspace still scanning')
   }
   async function sessions() {
     await ready()
@@ -91,7 +91,7 @@
     if (!codex.checked) codex.click()
     const sample = $('[aria-label="监控 隔离样例"]')
     if (!sample.checked) sample.click()
-    button(document,'开始只读扫描').click()
+    button(document,'开始扫描').click()
     await fixtureRow()
     check($('input[name=file-method]',dialog()).checked, 'trash should be the initial method')
     await execute()

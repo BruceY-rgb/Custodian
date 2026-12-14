@@ -405,6 +405,7 @@ mod inventory {
         scan: &Value,
         selection: &mut ProjectSelection,
         check: &dyn Fn() -> PResult<()>,
+        progress: Progress,
     ) -> PResult<Value> {
         let mut roots = HashSet::new();
         let mut files = HashSet::new();
@@ -464,6 +465,11 @@ mod inventory {
                     continue;
                 }
             }
+            let report = |checked: usize, files: usize, bytes: u64| {
+                progress(json!({"stage":"projects","project":root.file_name().and_then(|s| s.to_str()),
+                    "checked":checked,"files":files,"bytes":bytes}))
+            };
+            report(inspected_roots.len(), selection.candidates.len(), bytes);
             let Ok((paths, partial)) = artifacts(platform, root, key, local, check) else {
                 check()?;
                 skipped = true;
@@ -512,8 +518,10 @@ mod inventory {
                 let item = json!({"id":id(),"root":root,"path":relative,"kind":if cache {"编译缓存"} else {"旧版发布包"},"bytes":target.allocated,
                     "selectable":true,"reason":if cache {cache::REASON} else {"包名匹配，版本低于项目声明，当前包存在且 Git 已忽略旧包。旧包可能是唯一副本。"}});
                 selection.candidates.push((item, target));
+                report(inspected_roots.len(), selection.candidates.len(), bytes);
             }
         }
+        progress(json!({"stage":"projects","checked":inspected_roots.len(),"files":selection.candidates.len(),"bytes":bytes}));
         let mut warnings = vec![];
         if ["errors", "unverified"]
             .iter()
@@ -753,6 +761,14 @@ impl Engine {
         scan: &Value,
         check: &dyn Fn() -> PResult<()>,
     ) -> PResult<Value> {
+        self.scan_recommendations_with(scan, check, &|_| {})
+    }
+    pub fn scan_recommendations_with(
+        &mut self,
+        scan: &Value,
+        check: &dyn Fn() -> PResult<()>,
+        progress: Progress,
+    ) -> PResult<Value> {
         let fresh = self.project.fresh_scan;
         self.project = ProjectSelection::default();
         check()?;
@@ -781,6 +797,7 @@ impl Engine {
                 scan,
                 &mut selection,
                 check,
+                progress,
             )?;
             check()?;
             self.project = selection;
@@ -788,7 +805,7 @@ impl Engine {
         }
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = (scan, fresh);
+            let _ = (scan, fresh, progress);
             Err("自动检查仅支持 macOS".into())
         }
     }

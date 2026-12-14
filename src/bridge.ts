@@ -1,4 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 
 export type Evidence = Record<string, unknown>
 export interface Resource {
@@ -103,6 +104,21 @@ type Request =
 export const native = isTauri()
 export function command<T = unknown>(request: Request): Promise<T> {
   return invoke<T>('workbench', { request })
+}
+
+// Display only. Results and authorization always come from the command itself.
+export interface ScanProgress {
+  scanId: string
+  stage: 'sessions' | 'processes' | 'projects'
+  source?: string
+  sessions?: number
+  project?: string | null
+  checked?: number
+  files?: number
+  bytes?: number
+}
+export function onScanProgress(handler: (p: ScanProgress) => void) {
+  return listen<ScanProgress>('scan-progress', (e) => handler(e.payload))
 }
 
 export function chooseProject() {

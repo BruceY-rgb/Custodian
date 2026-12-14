@@ -6,13 +6,22 @@ import {
   type ReactNode,
 } from 'react'
 import { createRoot } from 'react-dom/client'
-import { chooseProject, command, native, type Snapshot } from './bridge'
+import {
+  chooseProject,
+  command,
+  native,
+  onScanProgress,
+  type ScanProgress,
+  type Snapshot,
+} from './bridge'
+import { Scanning, Start } from './care'
 import { Glyph, SourceMark } from './glyph'
 import { Operations, type Section } from './operations'
 import { SessionDetail } from './session-detail'
 import { Brand, Overview, Reports, Sessions, Welcome } from './workspace-pages'
 import {
   bytes,
+  fixtureName,
   diskUsage,
   memory,
   project,
@@ -28,17 +37,19 @@ import { CleanupSuggestions, emptyExclusions } from './recommendations'
 import { ProjectCleanup } from './project-cleanup'
 
 const pages = {
-  overview: '工作台',
+  overview: '清理',
   projects: '项目清理',
   sessions: '会话清单',
+  analysis: '分析',
   reports: '扫描报告',
   settings: '监控设置',
 } as const
 type Page = keyof typeof pages
 const icons = {
-  overview: 'overview',
+  overview: 'scan',
   projects: 'folder',
   sessions: 'stack',
+  analysis: 'overview',
   reports: 'report',
   settings: 'settings',
 } as const
@@ -188,6 +199,13 @@ function App() {
   const scanId = useRef('')
   const [exclusions, setExclusions] = useState(emptyExclusions)
   const [automatic, setAutomatic] = useState<boolean>()
+  // What the running scan covers. `automatic` only changes once it succeeds.
+  const [planned, setPlanned] = useState(false)
+  const [progress, setProgress] = useState<ScanProgress>()
+  const [stopping, setStopping] = useState(false)
+  const stopped = useRef(false)
+  const [notice, setNotice] = useState('')
+  const stoppedNotice = '已停止扫描，没有移动任何文件。'
   function invalidate() {
     setWs((prev) =>
       prev
@@ -199,10 +217,14 @@ function App() {
         : prev,
     )
   }
-  async function cancelRecommendations() {
+  async function stopScan() {
+    stopped.current = true
+    setStopping(true)
     try {
       await command({ action: 'cancel_inventory', scanId: scanId.current })
     } catch (e) {
+      stopped.current = false
+      setStopping(false)
       setError(String(e))
     }
   }
@@ -230,11 +252,27 @@ function App() {
   useEffect(() => {
     void load()
   }, [])
+  useEffect(() => {
+    if (!native) return
+    const off = onScanProgress((p) => {
+      // Keep the session count once later stages stop reporting it.
+      if (p.scanId === scanId.current)
+        setProgress((prev) => ({ ...prev, ...p }))
+    })
+    // Progress is optional. The scan result does not depend on it.
+    off.catch(() => {})
+    return () => void off.then((stop) => stop()).catch(() => {})
+  }, [])
   async function scan(scope: string[], recommendations = automatic ?? false) {
     if (lock.current) return
     lock.current = true
     setBusy(true)
     setError('')
+    setNotice('')
+    setPlanned(recommendations)
+    setProgress(undefined)
+    setStopping(false)
+    stopped.current = false
     try {
       invalidate()
       scanId.current = crypto.randomUUID()
@@ -249,14 +287,20 @@ function App() {
       if (scopeKey(ws?.scans[0]) !== scopeKey(w.scans[0]))
         setExclusions(emptyExclusions())
       setAutomatic(recommendations)
-      setWs(w)
+      setWs(
+        stopped.current && w.recommendationError
+          ? { ...w, recommendationError: stoppedNotice }
+          : w,
+      )
       setSnapshot(await command<Snapshot>({ action: 'snapshot' }))
       setWelcome(false)
     } catch (e) {
-      setError(String(e))
+      if (stopped.current) setNotice(stoppedNotice)
+      else setError(String(e))
     } finally {
       lock.current = false
       setBusy(false)
+      setStopping(false)
     }
   }
   useEffect(() => {
@@ -299,6 +343,16 @@ function App() {
     navigate('reports')
     if (current) void scan(current.scope)
   }
+  const live =
+    platform === 'macOS' && !!current?.scope.some((s) => s !== fixtureName)
+  const scanning = (
+    <Scanning
+      progress={progress}
+      recommendations={planned}
+      stopping={stopping}
+      stop={() => void stopScan()}
+    />
+  )
   const rail = (p: Page) => (
     <button
       key={p}
@@ -337,10 +391,19 @@ function App() {
           </div>
           <p>{error ? '工作台尚未连接' : '正在读取本机工作空间…'}</p>
         </main>
+      ) : welcome && busy ? (
+        <main className="welcome">
+          <div className="welcome-wrap">
+            <header className="welcome-bar" data-tauri-drag-region>
+              <Brand />
+            </header>
+            {scanning}
+          </div>
+        </main>
       ) : welcome ? (
         <Welcome
           ws={ws}
-          busy={busy}
+          notice={notice}
           platform={platform}
           chooseFolder={async () => {
             try {
@@ -355,12 +418,11 @@ function App() {
             }
           }}
           suggested={automatic}
-          cancelRecommendations={cancelRecommendations}
           scan={(scope, auto) => {
             navigate('overview')
             void scan(scope, auto)
           }}
-          skip={() => setWelcome(false)}
+          skip={ws.scans.length ? () => setWelcome(false) : undefined}
         />
       ) : (
         <div className="shell">
@@ -369,6 +431,7 @@ function App() {
               {rail('overview')}
               {rail('projects')}
               {rail('sessions')}
+              {rail('analysis')}
               {rail('reports')}
               <div className="navgroup">
                 <button
@@ -405,17 +468,23 @@ function App() {
             <header className="topbar" data-tauri-drag-region>
               <Brand />
               <nav className="top-tabs">
-                {(['overview', 'projects', 'sessions', 'reports'] as const).map(
-                  (p) => (
-                    <button
-                      key={p}
-                      aria-current={page === p ? 'page' : undefined}
-                      onClick={() => navigate(p)}
-                    >
-                      {pages[p]}
-                    </button>
-                  ),
-                )}
+                {(
+                  [
+                    'overview',
+                    'projects',
+                    'sessions',
+                    'analysis',
+                    'reports',
+                  ] as const
+                ).map((p) => (
+                  <button
+                    key={p}
+                    aria-current={page === p ? 'page' : undefined}
+                    onClick={() => navigate(p)}
+                  >
+                    {pages[p]}
+                  </button>
+                ))}
               </nav>
               <div className="topacts">
                 {snapshot?.watches && snapshot.watches.projects.length > 0 && (
@@ -450,50 +519,60 @@ function App() {
               </div>
             </header>
             {page === 'overview' &&
-              current &&
-              snapshot?.platform === 'macos' &&
-              current.scope.some((s) => s !== '隔离样例') &&
               (busy ? (
-                <div className="pc-actions" role="status">
-                  正在扫描所选来源…
-                  {automatic && (
-                    <button className="softbtn" onClick={cancelRecommendations}>
-                      跳过项目检查
-                    </button>
-                  )}
-                </div>
-              ) : automatic ? (
+                scanning
+              ) : live && current && automatic ? (
                 <CleanupSuggestions
                   key={current.at}
                   scans={ws.scans}
                   exclusions={exclusions}
                   onExclusions={setExclusions}
                   data={ws.recommendations}
-                  issue={ws.recommendationError}
+                  issue={ws.recommendationError || notice}
                   invalidate={invalidate}
                   refresh={() => void scan(current.scope)}
                   manual={() => navigate('projects')}
+                  drill={(criterion) => navigate('sessions', '', criterion)}
                 />
               ) : (
-                <div className="pc-page rec-summary">
-                  <div className="rec-line">
-                    <div>
-                      <h2>查找旧安装包和可再生成的缓存</h2>
-                      <p>
-                        本窗口内扫描 {current.scope.join('、')}{' '}
-                        的会话、项目配置、安装包、缓存、目录与端口。仅在本机计算源文件指纹，不保存源码。
-                      </p>
-                    </div>
+                <Start
+                  title={
+                    !current || current.historical
+                      ? '看看现在能清理多少'
+                      : '已读取 ' + current.rows.length + ' 个会话'
+                  }
+                  detail={
+                    !current
+                      ? '先选择要检查的工具。'
+                      : current.historical
+                        ? '上次扫描于 ' + time(current.at) + '，当前状态需要重新检查。'
+                        : live
+                          ? '这次没有查找可清理的文件。'
+                          : '可以在会话清单中查看并逐项处理。'
+                  }
+                  notice={notice}
+                  label={
+                    !current || current.historical
+                      ? '开始扫描'
+                      : live
+                        ? '查找可清理的文件'
+                        : '重新扫描'
+                  }
+                  start={() =>
+                    current ? void scan(current.scope, live) : setWelcome(true)
+                  }
+                >
+                  {current && (
                     <button
-                      className="blackbtn"
-                      onClick={() => void scan(current.scope, true)}
+                      className="softbtn care-go"
+                      onClick={() => navigate('sessions')}
                     >
-                      扫描并查看建议
+                      查看会话
                     </button>
-                  </div>
-                </div>
+                  )}
+                </Start>
               ))}
-            {page === 'overview' && (
+            {page === 'analysis' && (
               <Overview
                 scan={current}
                 snapshot={snapshot}
@@ -582,22 +661,22 @@ function App() {
                   ))}
               </section>
             )}
-            {current && page !== 'settings' && page !== 'projects' && (
+            {current &&
+              page !== 'settings' &&
+              page !== 'projects' &&
+              // Start, scan and done screens carry their own next step.
+              (page !== 'overview' || (!busy && !!ws.recommendations)) && (
               <div className="listfoot">
                 <span>
                   {current.historical ? '上次快照 · 当前状态未知' : '本次扫描'}{' '}
                   · {time(current.at)}
                 </span>
                 <button
-                  className={
-                    page === 'overview' && ws.recommendations?.items.length
-                      ? 'softbtn'
-                      : 'blackbtn'
-                  }
+                  className="softbtn"
                   disabled={busy}
                   onClick={() => void scan(current.scope)}
                 >
-                  {busy ? '正在扫描…' : '重新只读扫描'}
+                  {busy ? '正在扫描…' : '重新扫描'}
                 </button>
               </div>
             )}

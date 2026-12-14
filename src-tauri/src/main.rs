@@ -16,7 +16,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tauri::{
-    menu::Menu, tray::TrayIconBuilder, AppHandle, Manager, RunEvent, WebviewWindowBuilder,
+    menu::Menu, tray::TrayIconBuilder, AppHandle, Emitter, Manager, RunEvent, WebviewWindowBuilder,
     WindowEvent,
 };
 
@@ -178,6 +178,7 @@ async fn workbench(app: AppHandle, request: Request) -> Result<Value> {
             }
             Request::ProjectInventory { ref scan_id, .. }
             | Request::ScanWorkspace { ref scan_id, .. } => {
+                let current = scan_id.clone();
                 let cancel = Arc::new(AtomicBool::new(false));
                 {
                     let mut slot = host.scan.lock().map_err(|_| "扫描器不可用")?;
@@ -198,6 +199,11 @@ async fn workbench(app: AppHandle, request: Request) -> Result<Value> {
                                 Ok(())
                             }
                         };
+                        // Display only. A closed window must not fail the scan.
+                        let progress = |mut value: Value| {
+                            value["scanId"] = json!(current);
+                            let _ = app.emit_to("main", "scan-progress", value);
+                        };
                         match request {
                             Request::ProjectInventory { root, .. } => {
                                 engine.project_inventory_checked(root, &check)
@@ -207,12 +213,15 @@ async fn workbench(app: AppHandle, request: Request) -> Result<Value> {
                                 recommendations,
                                 ..
                             } => {
-                                let mut workspace = engine.scan_workspace(scope)?;
+                                let mut workspace =
+                                    engine.scan_workspace_checked(scope, &check, &progress)?;
                                 // Only the native scan may supply the roots. Plans never enter scan history.
                                 if recommendations && cfg!(target_os = "macos") {
-                                    match engine
-                                        .scan_recommendations(&workspace["scans"][0], &check)
-                                    {
+                                    match engine.scan_recommendations_with(
+                                        &workspace["scans"][0],
+                                        &check,
+                                        &progress,
+                                    ) {
                                         Ok(plan) => workspace["recommendations"] = plan,
                                         Err(e) => workspace["recommendationError"] = json!(e),
                                     }

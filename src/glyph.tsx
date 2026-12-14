@@ -80,6 +80,11 @@ const shapes = {
       <path d="M12 6V3M8 12h1m6 0h1m-7 4h6" />{' '}
     </>
   ),
+  check: (
+    <>
+      <path d="m5 12.5 4.5 4.5L19 7.5" />
+    </>
+  ),
   search: (
     <>
       {' '}

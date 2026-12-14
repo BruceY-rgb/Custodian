@@ -23,6 +23,8 @@ use std::{
 use uuid::Uuid;
 
 pub type PResult<T> = Result<T, String>;
+/// Receives display-only scan progress. It never carries authorization.
+pub type Progress<'a> = &'a dyn Fn(Value);
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FileIdentity {

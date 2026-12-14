@@ -80,6 +80,7 @@ const bundle = buildSync({
     contents: `
     export {CleanupSuggestions,matchesSelection,chosen,toggleRows,emptyExclusions} from './src/recommendations'
     export {Overview,Reports,Sessions,Welcome} from './src/workspace-pages'
+    export {Scanning} from './src/care'
     export {ProjectCleanup} from './src/project-cleanup'
     export {SessionDetail} from './src/session-detail'
   `,
@@ -245,7 +246,7 @@ test('real cleanup results do not contradict fixture metrics or offer a stale pl
     render('CleanupSuggestions', { data }) +
     ' ' +
     render('Overview', { scan: snapshot, snapshot: null })
-  assert.match(view, /建议回收 1 份旧安装包 · 1 MiB/)
+  assert.match(view, /可以清理 1 MiB .*选中 1 个文件/)
   assert.match(view, /仅覆盖部分项目/)
   assert.match(view, /会话扫描覆盖/)
   assert.doesNotMatch(
@@ -259,7 +260,7 @@ test('real cleanup results do not contradict fixture metrics or offer a stale pl
   ]) {
     assert.doesNotMatch(
       render('CleanupSuggestions', props),
-      /查看清理建议|确认移入废纸篓/,
+      /查看并清理|移入废纸篓/,
     )
   }
   const ws = { scans: [], sources: [{ name: '隔离样例', path: '/sample' }] }
@@ -267,6 +268,33 @@ test('real cleanup results do not contradict fixture metrics or offer a stale pl
     render('Welcome', { ws, platform: 'macOS' }),
     /扫描后先看建议/,
   )
+})
+
+test('scan progress reports real stages and always offers a stop', () => {
+  const view = (progress, more) =>
+    render('Scanning', { progress, recommendations: true, ...more })
+  assert.match(view(), /正在读取 Agent 会话.*停止/)
+  const projects = view({
+    stage: 'projects',
+    sessions: 24,
+    project: 'demo',
+    checked: 3,
+    bytes: 1048576,
+  })
+  assert.match(projects, /1 MiB 已发现/)
+  assert.match(projects, /demo/)
+  assert.match(projects, /24 条/)
+  assert.match(projects, /已检查 3 个项目/)
+  assert.match(view(undefined, { stopping: true }), /正在停止/)
+  // A scan without recommendations must not promise a project check.
+  assert.doesNotMatch(view(undefined, { recommendations: false }), /安装包/)
+})
+
+test('first run on macOS without an agent never preselects the fixture', () => {
+  const ws = { scans: [], sources: [{ name: '隔离样例', path: '/sample' }] }
+  const text = render('Welcome', { ws, platform: 'macOS' })
+  assert.match(text, /没有发现 Codex 或 Claude Code/)
+  assert.doesNotMatch(text, /将检查 隔离样例/)
 })
 
 test('confirmation requires exact distinct IDs, roots, paths and allocated bytes', () => {
@@ -348,9 +376,10 @@ test('mixed recommendations separate programs and retained files from move targe
   }
   const text = render('CleanupSuggestions', { data })
   for (const expected of [
-    '建议回收 2 个文件 · 3 KiB',
-    '编译缓存 · 1 项 · 1 KiB',
-    '旧安装包 · 1 项 · 2 KiB',
+    '可以清理 3 KiB',
+    '选中 2 个文件',
+    '编译缓存 1 KiB',
+    '旧安装包 2 KiB',
     '已保留 3 项',
     '端口 5001',
     '/other/app',

@@ -140,7 +140,17 @@ fn metadata_row(
     Ok(row)
 }
 
+#[cfg(test)]
 fn history(source: &str, root: &Path) -> PResult<(Vec<Value>, Vec<Value>, usize)> {
+    history_checked(source, root, &|_| Ok(()))
+}
+
+// `tick` sees the number of records read so far and may stop the scan.
+fn history_checked(
+    source: &str,
+    root: &Path,
+    tick: &dyn Fn(usize) -> PResult<()>,
+) -> PResult<(Vec<Value>, Vec<Value>, usize)> {
     let profile = root.parent().ok_or("找不到配置根")?;
     let profile_key = folder_key(profile).ok_or("配置根身份不可核实")?;
     let mut rows = vec![];
@@ -179,6 +189,7 @@ fn history(source: &str, root: &Path) -> PResult<(Vec<Value>, Vec<Value>, usize)
             continue;
         };
         for entry in entries {
+            tick(rows.len())?;
             let Ok(entry) = entry else {
                 skipped += 1;
                 continue;
@@ -406,7 +417,17 @@ impl Engine {
         sources.push(json!({"name":"隔离样例","path":self.data.join("fixtures")}));
         Ok(json!({"sources":sources,"scans":scans}))
     }
-    pub fn scan_workspace(&mut self, mut scope: Vec<String>) -> PResult<Value> {
+    pub fn scan_workspace(&mut self, scope: Vec<String>) -> PResult<Value> {
+        self.scan_workspace_checked(scope, &|| Ok(()), &|_| {})
+    }
+
+    /// A stopped scan returns before anything is stored, so the previous snapshot survives.
+    pub fn scan_workspace_checked(
+        &mut self,
+        mut scope: Vec<String>,
+        check: &dyn Fn() -> PResult<()>,
+        progress: Progress,
+    ) -> PResult<Value> {
         self.project = Default::default();
         scope.sort();
         scope.dedup();
@@ -425,7 +446,19 @@ impl Engine {
         for (name, path) in dirs {
             if scope.iter().any(|s| s == name) {
                 roots.insert(name.to_string(), json!(path));
-                match history(name, &path) {
+                let before = rows.len();
+                progress(json!({"stage":"sessions","source":name,"sessions":before}));
+                let reported = std::cell::Cell::new(0);
+                let result = history_checked(name, &path, &|count| {
+                    check()?;
+                    if count >= reported.get() + 25 {
+                        reported.set(count);
+                        progress(json!({"stage":"sessions","source":name,"sessions":before + count}));
+                    }
+                    Ok(())
+                });
+                check()?; // A stop is not a source error.
+                match result {
                     Ok((mut found, mut pending, skipped)) => {
                         if skipped > 0 {
                             errors.push(json!({"source":name,"reason":format!("扫描不完整，跳过 {skipped} 个链接、已移除或无权访问的条目")}));
@@ -451,6 +484,7 @@ impl Engine {
                 .map_err(err)
                 .and_then(|s| parse(&s))?;
         }
+        progress(json!({"stage":"processes","sessions":rows.len()}));
         let process_sample = if scope.iter().all(|s| s == "隔离样例") {
             Value::Null
         } else {
@@ -466,6 +500,7 @@ impl Engine {
                 fields.remove("additionalFileIdentities");
             }
         }
+        check()?;
         let scan = json!({"version":4,"unverified":unverified,"processSample":process_sample,"at":now(),"scope":scope,"roots":roots,"rows":rows,"errors":errors,"fixture":fixture});
         let tx = self.db.transaction().map_err(err)?;
         tx.execute(

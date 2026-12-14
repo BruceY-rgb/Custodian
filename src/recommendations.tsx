@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { command } from './bridge'
 import { Glyph } from './glyph'
+import { Orb, Start } from './care'
 import { ReceiptLine, type ProjectReceipt } from './project-cleanup'
 import {
   bytes,
+  days,
   listenerNotes,
   time,
   type Scan,
@@ -37,9 +39,22 @@ export function matchesSelection(
 }
 
 type Row = RecommendationPlan['items'][number]
-function category(item: Row) {
+function category(item: Row): keyof typeof about {
   return item.kind === '编译缓存' ? '编译缓存' : '旧安装包'
 }
+
+const about = {
+  旧安装包: {
+    icon: 'disk',
+    text: '项目里已有当前版本的安装包。',
+    risk: '旧包可能是唯一副本',
+  },
+  编译缓存: {
+    icon: 'chip',
+    text: '编译时自动生成，需要时会重新创建。',
+    risk: '下次编译可能稍慢',
+  },
+} as const
 
 function groups(items: Row[]) {
   return [...new Set(items.map(category))].map((label) => {
@@ -50,6 +65,44 @@ function groups(items: Row[]) {
       total: rows.reduce((sum, item) => sum + item.bytes, 0),
     }
   })
+}
+
+// Resources Custodian can explain but will not touch from here.
+function Findings({
+  rows,
+  scan,
+  drill,
+}: {
+  rows: Observation[]
+  scan?: Scan
+  drill?: (criterion: string) => void
+}) {
+  const services = rows.filter((r) => r.ports?.length).length
+  const idle =
+    scan?.rows.filter((r) => (days(r, scan.at) ?? 0) >= 30).length ?? 0
+  const cards = (
+    [
+      ['运行中的服务', services, '个', '仍在监听端口，未停止。', '关联进程'],
+      ['闲置会话', idle, '个', '30 天以上没有活动。', '已闲置'],
+    ] as const
+  ).filter(([, count]) => count > 0)
+  if (!cards.length || !drill) return null
+  return (
+    <div className="care-findings">
+      {cards.map(([label, count, unit, text, criterion]) => (
+        <button key={label} onClick={() => drill(criterion)}>
+          <span>
+            <strong>
+              {label} · {count} {unit}
+            </strong>
+            <small>{text}</small>
+          </span>
+          <em>仅查看</em>
+          <span aria-hidden="true">›</span>
+        </button>
+      ))}
+    </div>
+  )
 }
 
 function Preserved({ rows, scans }: { rows: Observation[]; scans: Scan[] }) {
@@ -138,6 +191,7 @@ export function toggleRows(
 }
 
 function Review({
+  focus,
   skip,
   update,
   data,
@@ -145,6 +199,7 @@ function Review({
   close,
   finish,
 }: {
+  focus?: string
   data: Recommendations
   skip: Exclusions
   update: (next: Exclusions) => void
@@ -164,6 +219,10 @@ function Review({
   useEffect(() => {
     const el = dialog.current!
     el.showModal()
+    if (focus)
+      el.querySelector(`[data-group="${focus}"]`)?.scrollIntoView({
+        block: 'start',
+      })
     return () => el.close()
   }, [])
   useEffect(() => {
@@ -223,59 +282,60 @@ function Review({
         if (!lock.current) close()
       }}
     >
-      <h2 id="rec-title">将所选文件移入废纸篓？</h2>
-      <p>取消勾选即可保留。同一窗口和扫描范围内会记住排除项。</p>
-      <div className="pc-caution">
-        {categories.some((g) => g.label === '旧安装包') &&
-          '旧安装包可能是唯一副本。'}
-        {categories.some((g) => g.label === '编译缓存') &&
-          '清理缓存后，下次编译可能稍慢。'}
-        废纸篓内的文件仍占用空间。
-      </div>
-      {categories.length > 1 && (
-        <div className="rec-categories">
-          {categories.map(({ rows, label, total }) => {
-            const selected = rows.filter((row) => ids.has(row.id)).length
-            return (
-              <label key={label}>
-                <input
-                  type="checkbox"
-                  checked={selected === rows.length}
-                  ref={(node) => {
-                    if (node)
-                      node.indeterminate =
-                        selected > 0 && selected < rows.length
-                  }}
-                  data-testid="recommend-category"
-                  disabled={moving || checking}
-                  onChange={(e) => select(rows, e.target.checked, true)}
-                />
-                {label} · {selected}/{rows.length} · 共 {bytes(total)}
-              </label>
-            )
-          })}
-        </div>
-      )}
+      <h2 id="rec-title">确认要清理的文件</h2>
+      <p>取消勾选即可保留。移入废纸篓后仍可恢复，清空后才会释放空间。</p>
       <div className="pc-rows">
-        {data.items.map((item) => (
-          <label className="pc-row" key={item.id}>
-            <input
-              type="checkbox"
-              data-testid="recommend-include"
-              checked={ids.has(item.id)}
-              disabled={moving || checking}
-              onChange={(e) => select([item], e.target.checked)}
-            />
-            <span>
-              <strong>{item.path.split('/').pop()}</strong>{' '}
-              <small>{category(item)}</small>
-              <code dir="ltr">
-                {item.root}/{item.path}
-              </code>
-            </span>
-            <b>{bytes(item.bytes)}</b>
-          </label>
-        ))}
+        {categories.map(({ rows, label, total }) => {
+          const selected = rows.filter((row) => ids.has(row.id)).length
+          return (
+            <section key={label} data-group={label} aria-label={label}>
+              <div className="rec-group">
+                {categories.length > 1 ? (
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={selected === rows.length}
+                      ref={(node) => {
+                        if (node)
+                          node.indeterminate =
+                            selected > 0 && selected < rows.length
+                      }}
+                      data-testid="recommend-category"
+                      disabled={moving || checking}
+                      onChange={(e) => select(rows, e.target.checked, true)}
+                    />
+                    <strong>{label}</strong>
+                  </label>
+                ) : (
+                  <strong>{label}</strong>
+                )}
+                <small>{about[label].risk}</small>
+                <span>
+                  {selected}/{rows.length} 项 · 共 {bytes(total)}
+                </span>
+              </div>
+              {rows.map((item) => (
+                <label className="pc-row" key={item.id}>
+                  <input
+                    type="checkbox"
+                    data-testid="recommend-include"
+                    checked={ids.has(item.id)}
+                    disabled={moving || checking}
+                    onChange={(e) => select([item], e.target.checked)}
+                  />
+                  <span>
+                    <strong>{item.path.split('/').pop()}</strong>{' '}
+                    <small>{item.root.split('/').pop()}</small>
+                    <code dir="ltr">
+                      {item.root}/{item.path}
+                    </code>
+                  </span>
+                  <b>{bytes(item.bytes)}</b>
+                </label>
+              ))}
+            </section>
+          )
+        })}
       </div>
       {error && (
         <div role="alert" className="pc-alert">
@@ -292,7 +352,7 @@ function Review({
       <footer>
         <span role="status">
           {moving
-            ? '正在逐项核验…'
+            ? '正在逐项核验并移动…'
             : checking
               ? '正在核对文件…'
               : preview
@@ -305,7 +365,7 @@ function Review({
           disabled={moving}
           onClick={close}
         >
-          返回调整
+          返回
         </button>
         <button
           className="blackbtn"
@@ -313,7 +373,7 @@ function Review({
           disabled={moving || !preview}
           onClick={() => void execute()}
         >
-          确认移入废纸篓
+          {moving ? '正在移入…' : '移入废纸篓'}
         </button>
       </footer>
     </dialog>
@@ -329,6 +389,7 @@ export function CleanupSuggestions({
   refresh,
   invalidate,
   manual,
+  drill,
 }: {
   scans?: Scan[]
   exclusions?: Exclusions
@@ -338,11 +399,12 @@ export function CleanupSuggestions({
   refresh: () => void
   invalidate: () => void
   manual: () => void
+  drill?: (criterion: string) => void
 }) {
   const [local, setLocal] = useState(emptyExclusions)
   const skip = exclusions ?? local
   const update = onExclusions ?? setLocal
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState<{ focus?: string }>()
   const [batch, setBatch] = useState<Row[]>([])
   const [receipts, setReceipts] = useState<ProjectReceipt[]>()
   const [error, setError] = useState('')
@@ -379,27 +441,30 @@ export function CleanupSuggestions({
   if (receipts) {
     const restored = receipts.filter((r) => r.status === '已恢复').length
     const other = receipts.length - restorable.length - restored
+    const moved = restorable.reduce((n, row) => n + row.bytes, 0)
     return (
-      <section className="pc-page pc-result" data-testid="recommend-result">
-        <div className="pc-actions">
-          <h2 role="status">
-            已移入 {restorable.length} 项 · 已恢复 {restored} 项
-            {other > 0 && ' · 跳过或待核实 ' + other + ' 项'}
-          </h2>
-          {restorable.length > 1 && (
-            <button
-              className="blackbtn"
-              data-testid="recommend-restore-all"
-              disabled={busy}
-              onClick={() => void restore(restorable.map((r) => r.id))}
-            >
-              {busy ? '正在恢复…' : '全部恢复'}
-            </button>
-          )}
-          <button className="softbtn" disabled={busy} onClick={refresh}>
-            重新扫描
-          </button>
-        </div>
+      <section
+        className="pc-page care-stage care-done"
+        data-testid="recommend-result"
+      >
+        <Orb state={restorable.length ? 'done' : 'ready'}>
+          <Glyph name={restorable.length ? 'check' : 'scan'} />
+        </Orb>
+        <h1 role="status">
+          {restorable.length
+            ? '已将 ' + bytes(moved) + ' 移入废纸篓'
+            : restored
+              ? '文件已恢复到原来的位置'
+              : '没有确认到已移动的文件'}
+        </h1>
+        <p>
+          {restorable.length
+            ? '清空废纸篓后才会释放空间。在那之前可以随时恢复。'
+            : restored
+              ? '这次清理已撤销。'
+              : '请查看明细，或重新扫描核对当前状态。'}
+          {other > 0 && ' 另有 ' + other + ' 项跳过或待核实。'}
+        </p>
         <div className="care-outcome" data-testid="recommend-outcome">
           {groups(batch).map(({ label, rows }) => {
             const included = chosen(rows, skip)
@@ -425,127 +490,178 @@ export function CleanupSuggestions({
             )
           })}
         </div>
-        <p>
-          可在「项目清理」中查看记录。废纸篓里的文件仍占空间，恢复时不会覆盖同名文件。
-        </p>
         {error && (
           <div role="alert" className="pc-alert">
             {error}
           </div>
         )}
-        {receipts.map((row) => (
-          <ReceiptLine
-            key={row.id}
-            receipt={row}
-            restoreTestId="recommend-restore"
-            restore={(id) => void restore([id])}
-            busy={busy}
-          />
-        ))}
+        <div className="care-buttons">
+          <button
+            className="blackbtn care-go"
+            data-testid="recommend-done"
+            disabled={busy}
+            onClick={() => setReceipts(undefined)}
+          >
+            完成
+          </button>
+          {restorable.length > 1 && (
+            <button
+              className="softbtn care-go"
+              data-testid="recommend-restore-all"
+              disabled={busy}
+              onClick={() => void restore(restorable.map((r) => r.id))}
+            >
+              {busy ? '正在恢复…' : '全部恢复'}
+            </button>
+          )}
+        </div>
+        {receipts.length > 0 && (
+          <details
+            className="care-log"
+            open={other > 0 || receipts.length === 1}
+          >
+            <summary>查看明细 · {receipts.length} 项</summary>
+            <p>
+              这些记录也保存在「项目清理」中。恢复时不会覆盖同名文件。
+            </p>
+            {receipts.map((row) => (
+              <ReceiptLine
+                key={row.id}
+                receipt={row}
+                restoreTestId="recommend-restore"
+                restore={(id) => void restore([id])}
+                busy={busy}
+              />
+            ))}
+          </details>
+        )}
       </section>
     )
   }
-  const items = data?.items ?? []
+  if (!data)
+    return (
+      <Start
+        title="看看现在能清理多少"
+        detail="扫描只读取信息，确认前不移动文件。"
+        notice={issue}
+        label="重新扫描"
+        start={refresh}
+      />
+    )
+  const items = data.items
   const selected = chosen(items, skip)
   const count = selected.length
   const total = selected.reduce((n, row) => n + row.bytes, 0)
-  const categories = groups(data?.items ?? [])
-  const retained = [...(data?.retained ?? []), ...(data?.observed ?? [])]
+  const categories = groups(items)
+  const retained = [...(data.retained ?? []), ...(data.observed ?? [])]
   return (
-    <section className="pc-page rec-summary" aria-label="清理建议">
-      <div className="rec-line">
-        <span className="rec-icon">
-          <Glyph name="scan" />
-        </span>
+    <section className="pc-page rec-summary care-results" aria-label="清理建议">
+      <header className="care-hero">
+        <Orb state="found">
+          {items.length ? (
+            <>
+              <b>{bytes(total)}</b>
+              <small>可清理</small>
+            </>
+          ) : (
+            <Glyph name={data.projects ? 'check' : 'folder'} />
+          )}
+        </Orb>
         <div>
-          <p>
-            全部所选来源 ·{' '}
-            {data ? '已检查 ' + data.projects + ' 个项目' : '尚无有效建议'}
-          </p>
-          <h2 aria-live="polite">
+          <h1 aria-live="polite">
             {count
-              ? '建议回收 ' +
-                count +
-                (categories.length === 1 && categories[0].label === '旧安装包'
-                  ? ' 份旧安装包'
-                  : ' 个文件') +
-                ' · ' +
-                bytes(total)
+              ? '可以清理 ' + bytes(total)
               : items.length
                 ? '已全部跳过，未选择文件'
-                : !data
-                  ? '重新扫描以获取清理建议'
-                  : data.warnings.length
-                    ? '已核实范围内暂无建议'
-                    : data.projects
-                      ? '没有发现可推荐的安装包或编译缓存'
-                      : '没有找到可以检查的项目'}
-          </h2>
-          <p>源码、会话和项目副本会保留，程序不会被停止。</p>
+                : data.warnings.length
+                  ? '已核实的范围内没有可清理的文件'
+                  : data.projects
+                    ? '没有需要清理的文件'
+                    : '没有找到可以检查的项目'}
+          </h1>
+          <p>
+            已检查 {data.projects} 个项目
+            {count > 0 && '，选中 ' + count + ' 个文件'}
+            。源码、会话和项目副本会保留，程序不会被停止。
+          </p>
           {issue && <p role="status">{issue}</p>}
+          <div className="care-buttons">
+            {items.length ? (
+              <button
+                className="blackbtn care-go"
+                disabled={!count}
+                data-testid="recommend-review"
+                onClick={() => setOpen({})}
+              >
+                查看并清理
+              </button>
+            ) : (
+              <button className="softbtn care-go" onClick={manual}>
+                单独检查项目
+              </button>
+            )}
+          </div>
         </div>
-        {items.length ? (
-          <button
-            className="blackbtn"
-            disabled={!count}
-            data-testid="recommend-review"
-            onClick={() => setOpen(true)}
-          >
-            查看清理建议
-          </button>
-        ) : (
-          <button className="softbtn" onClick={data ? manual : refresh}>
-            {data ? '单独检查项目' : '重新扫描'}
-          </button>
-        )}
-      </div>
+      </header>
       {categories.length > 0 && (
         <div className="care-choices">
           {categories.map(({ label, rows, total }) => {
             const active = chosen(rows, skip)
             const n = active.length
             const size = active.reduce((sum, row) => sum + row.bytes, 0)
-            const cache = label === '编译缓存'
             return (
-              <label key={label} className="care-choice" data-skip={!n}>
-                <span className="care-symbol">
-                  <Glyph name={cache ? 'chip' : 'disk'} />
-                </span>
-                <span>
-                  <strong>
-                    {label} · {n || rows.length} 项 · {bytes(n ? size : total)}
-                  </strong>
+              <article key={label} className="care-choice" data-skip={!n}>
+                <label>
+                  <span className="care-symbol">
+                    <Glyph name={about[label].icon} />
+                  </span>
+                  <span>
+                    <strong>{label}</strong>
+                    <b>{bytes(n ? size : total)}</b>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={n === rows.length}
+                    data-testid="recommend-choice"
+                    aria-label={'选择' + label}
+                    ref={(el) => {
+                      if (el) el.indeterminate = n > 0 && n < rows.length
+                    }}
+                    onChange={(e) =>
+                      update(
+                        toggleRows(items, skip, rows, e.target.checked, true),
+                      )
+                    }
+                  />
+                </label>
+                <p>
+                  {about[label].text}
+                  {about[label].risk}。
+                </p>
+                <footer>
                   <small>
-                    {n === 0 ? '已跳过' : n < rows.length ? '已选部分' : '已选'}{' '}
-                    ·{' '}
-                    {cache
-                      ? '下次编译可能稍慢'
-                      : '已有当前版本，旧包可能是唯一副本'}
+                    {n === 0
+                      ? '已跳过 ' + rows.length + ' 项'
+                      : '已选 ' + n + '/' + rows.length + ' 项'}
                   </small>
-                </span>
-                <input
-                  type="checkbox"
-                  checked={n === rows.length}
-                  data-testid="recommend-choice"
-                  aria-label={'选择' + label}
-                  ref={(el) => {
-                    if (el) el.indeterminate = n > 0 && n < rows.length
-                  }}
-                  onChange={(e) =>
-                    update(
-                      toggleRows(items, skip, rows, e.target.checked, true),
-                    )
-                  }
-                />
-              </label>
+                  <button
+                    className="softbtn"
+                    aria-label={'查看' + label}
+                    onClick={() => setOpen({ focus: label })}
+                  >
+                    查看
+                  </button>
+                </footer>
+              </article>
             )
           })}
         </div>
       )}
-      {(retained.length > 0 || !!data?.warnings.length) && (
+      <Findings rows={retained} scan={scans[0]} drill={drill} />
+      {(retained.length > 0 || data.warnings.length > 0) && (
         <div className="rec-disclosures">
           <Preserved rows={retained} scans={scans} />
-          {!!data?.warnings.length && (
+          {data.warnings.length > 0 && (
             <details>
               <summary>仅覆盖部分项目 · 查看原因</summary>
               {data.warnings.map((w) => (
@@ -555,15 +671,16 @@ export function CleanupSuggestions({
           )}
         </div>
       )}
-      {open && data && (
+      {open && (
         <Review
+          focus={open.focus}
           skip={skip}
           update={update}
           data={data}
           refresh={refresh}
-          close={() => setOpen(false)}
+          close={() => setOpen(undefined)}
           finish={(rows, problem) => {
-            setOpen(false)
+            setOpen(undefined)
             setBatch(items)
             setReceipts(rows)
             setError(problem ?? '')

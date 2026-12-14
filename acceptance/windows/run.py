@@ -138,7 +138,7 @@ def main(executable, storage_medium):
 
     try:
         row = wait_for(
-            "1. 首次配置 → 只选择隔离样例 → 开始只读扫描，先等待观察器保存初态。",
+            "1. 首次配置 → 自定义检查范围 → 只选择隔离样例 → 开始扫描，先等待观察器保存初态。",
             lambda: db.execute(
                 "SELECT value FROM settings WHERE key='fixture'"
             ).fetchone(),

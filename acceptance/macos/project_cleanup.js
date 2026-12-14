@@ -302,6 +302,24 @@
   try {
     const project = () => $('aside [aria-label="项目清理"]')
     if (qa.mode === 'cancel') {
+      // The main scan reports native progress and stops without an error.
+      ;(await wait('care-start', () => $('[data-testid="care-start"] .care-go'))).click()
+      const halt = await wait(
+        'scan-progress',
+        () =>
+          $('.care-steps')?.textContent.includes('已检查') &&
+          $('[data-testid="scan-stop"]:not(:disabled)'),
+      )
+      const began = performance.now()
+      halt.click()
+      await wait('scan-stopped', () =>
+        $('.care-notice')?.textContent.includes('已停止扫描'),
+      )
+      if ($('.workspace-error') || $('[data-testid="recommend-review"]'))
+        throw Error()
+      await report(
+        'stage-scan-stop-ms-' + Math.round(performance.now() - began),
+      )
       ;(
         await wait('sessions', () => $('aside [aria-label="会话清单"]'))
       ).click()
@@ -333,7 +351,7 @@
         if (box.checked !== box.getAttribute('aria-label').includes('隔离样例'))
           box.click()
       }
-      button('开始只读扫描').click()
+      button('开始扫描').click()
       ;(await wait('prefs', () => $('aside [aria-label="监控设置"]'))).click()
       ;(await wait('service-panel', () => button('打开运行服务'))).click()
       ;(await wait('start', () => button('启动隔离目标与对照服务'))).click()

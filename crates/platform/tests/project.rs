@@ -393,7 +393,18 @@ fn recommends_only_current_distinct_verified_projects() {
             .clone()
     };
     let snapshot = scan(&mut e);
-    let report = e.scan_recommendations(&snapshot, &|| Ok(())).unwrap();
+    let seen = std::cell::RefCell::new(vec![]);
+    let report = e
+        .scan_recommendations_with(&snapshot, &|| Ok(()), &|p| seen.borrow_mut().push(p))
+        .unwrap();
+    let last = seen.borrow().last().cloned().unwrap();
+    assert_eq!(last["stage"], "projects");
+    assert_eq!(last["checked"], report["projects"]);
+    assert_eq!(last["bytes"], report["bytes"]);
+    assert_eq!(
+        last["files"].as_u64().unwrap() as usize,
+        report["items"].as_array().unwrap().len()
+    );
     assert_eq!(report["projects"], 2);
     assert_eq!(report["protected"], 3);
     // The test platform provides no process sample; this and the linked

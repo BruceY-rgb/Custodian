@@ -174,42 +174,11 @@ body {
     min-height: 46px;
     padding-left: 66px;
   }
-  .welcome .welcome-grid {
-    display: grid;
-    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-    gap: 10px;
-    margin-block: auto;
-    padding-block: 4px;
-  }
-  .welcome .welcome-cover,
-  .welcome .dock-preview,
-  .welcome .welcome-form {
-    min-height: 0;
-    padding: 14px;
-  }
-  .welcome .welcome-cover h1 {
-    font-size: 26px;
-    margin: auto 0 8px;
-  }
-  .welcome .welcome-form h2 {
-    margin-bottom: 8px;
-    font-size: 20px;
-  }
   .welcome .source-option {
     padding: 5px 10px;
   }
   .welcome .source-details small {
     white-space: nowrap;
-  }
-  .welcome .rec-option {
-    margin: 9px 0 4px;
-  }
-  .welcome .welcome-help,
-  .welcome .rec-folder {
-    margin-bottom: 8px;
-  }
-  .welcome .welcome-actions {
-    padding-top: 9px;
   }
 }
 

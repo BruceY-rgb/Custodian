@@ -62,7 +62,8 @@ stream_max_retries = 0
     def new_thread(prompt):
         result = subprocess.run(["codex", "--no-daemon", "exec", "--json", prompt],
                                 env=dict(env, HOME=str(base), OPENAI_API_KEY="loopback-fixture"),
-                                cwd=project, check=True, capture_output=True, text=True, timeout=90)
+                                cwd=project, check=True, stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=90)
         return next(e["thread_id"] for e in map(json.loads, result.stdout.splitlines()) if e["type"] == "thread.started")
 
     thread_id = new_thread("Custodian drawer verification")

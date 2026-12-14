@@ -417,6 +417,20 @@ fn workspace_scan_persists_a_pair_and_never_executes() {
 }
 
 #[test]
+fn stopping_a_workspace_scan_keeps_the_previous_snapshot() {
+    let (_tmp, _, mut engine) = setup();
+    let scope = || vec!["隔离样例".to_string()];
+    let before = engine.scan_workspace(scope()).unwrap()["scans"].clone();
+    let stages = std::cell::RefCell::new(vec![]);
+    let stopped = engine.scan_workspace_checked(scope(), &|| Err("stopped".into()), &|p| {
+        stages.borrow_mut().push(p["stage"].clone())
+    });
+    assert_eq!(stopped.unwrap_err(), "stopped");
+    assert_eq!(*stages.borrow(), [json!("processes")]);
+    assert_eq!(engine.workspace().unwrap()["scans"], before);
+}
+
+#[test]
 fn explicit_purge_is_scoped_to_one_preview_and_rules_stay_recyclable() {
     let (_tmp, _, mut engine) = setup();
     assert!(engine
