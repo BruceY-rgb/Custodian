@@ -32,6 +32,23 @@
     $('.welcome-form .blackbtn').click()
     await wait('recommendations', () => ready('review'))
     const scanned = performance.now()
+    await wait('source-icons', () => {
+      const icons = [...document.querySelectorAll('#agent-list img')]
+      return icons.length === 2 && icons.every((icon) => icon.naturalWidth > 0)
+    })
+    if (qa.mode === 'changed') {
+      await checkFiles('change')
+      click(ready('review'))
+      await wait('changed', () =>
+        $('.rec-dialog .pc-alert')?.textContent.includes('文件属性已变化'),
+      )
+      if (ready('execute')) throw Error()
+      click(ready('refresh'))
+      await wait('refreshed', () => !$('.rec-dialog') && ready('review'))
+      if (ready('execute') || ready('result')) throw Error()
+      await report('invalidated')
+      return
+    }
     async function review() {
       click(ready('review'))
       await wait('review', () => ready('execute') && $('.pc-preview'))
@@ -196,7 +213,7 @@
       const close = await wait('close', () => button('关闭窗口，保留后台'))
       await report('closing')
       close.click()
-    } else if (['move', 'recommend', 'exclude'].includes(qa.mode)) {
+    } else if (['move', 'recommend', 'exclude', 'changed'].includes(qa.mode)) {
       await wait('welcome', () => $('.welcome-form'))
       for (const box of document.querySelectorAll('.source-option input')) {
         if (box.checked === box.getAttribute('aria-label').includes('隔离样例'))

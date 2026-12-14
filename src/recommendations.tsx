@@ -33,10 +33,12 @@ export function matchesSelection(
 
 function Review({
   data,
+  refresh,
   close,
   finish,
 }: {
   data: Recommendations
+  refresh: () => void
   close: () => void
   finish: (rows: ProjectReceipt[], error?: string) => void
 }) {
@@ -138,7 +140,14 @@ function Review({
       </div>
       {error && (
         <div role="alert" className="pc-alert">
-          {error}。请排除变化项或重新扫描。
+          {error}。本次未执行操作。
+          <button
+            className="softbtn"
+            data-testid="recommend-refresh"
+            onClick={refresh}
+          >
+            重新扫描
+          </button>
         </div>
       )}
       <footer>
@@ -289,6 +298,7 @@ export function CleanupSuggestions({
       {open && data && (
         <Review
           data={data}
+          refresh={refresh}
           close={() => setOpen(false)}
           finish={(rows, problem) => {
             setOpen(false)

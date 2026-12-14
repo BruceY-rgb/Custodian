@@ -25,8 +25,7 @@ def digest(p):
     return hashlib.sha256(p.read_bytes()).digest()
 
 
-def exercise(base):
-    recommend = "--recommend" in sys.argv
+def fixture(base, recommend):
     project = base / "Example"
     env = dict(HOME=str(base), PATH="/usr/bin:/bin:/usr/sbin:/sbin",
                DEVELOPER_DIR=os.environ.get("DEVELOPER_DIR", "/Library/Developer/CommandLineTools"),
@@ -72,6 +71,11 @@ def exercise(base):
             dict(type="custom-title", sessionId=key, cwd=str(root), customTitle="Lab"))+"\n")
     controls = {p: digest(p) for p in [*retained, *codex.iterdir(), *claude.iterdir()]}
     original = eligible[old]
+    return env, project, release, old, eligible, controls, original
+
+
+def exercise(work):
+    recommend = "--recommend" in sys.argv
     result = []
     mode = "move"
     nonce = uuid.uuid4().hex
@@ -91,6 +95,9 @@ def exercise(base):
                               targets=[str(p) for p in eligible])
                 content = ("const qa="+json.dumps(config)+";\n").encode()+driver
                 kind = "application/javascript"
+            elif self.path in ("/agents/codex.png", "/agents/claude.svg"):
+                content = (DIST / self.path[1:]).read_bytes()
+                kind = "image/png" if self.path.endswith(".png") else "image/svg+xml"
             elif self.path in assets:
                 content = assets[self.path].read_bytes()
                 kind = "text/css" if self.path.endswith(".css") else "application/javascript"
@@ -106,6 +113,9 @@ def exercise(base):
             if self.path != "/"+nonce:
                 return self.send_error(404)
             body = self.rfile.read(min(int(self.headers["Content-Length"]), 256)).decode()
+            if mode=="changed" and body=="stage-change":
+                old.chmod(0o400)
+                checked.append(body)
             if recommend and body in ("stage-cancelled", "stage-before", "stage-executed"):
                 try:
                     check(all(digest(p) == h for p, h in controls.items()), "control changed")
@@ -140,17 +150,21 @@ def exercise(base):
             stages = [("recommend", "recovered"), ("exclude", "recovered")]
             if "--repeat" in sys.argv:
                 stages *= 5
+            stages.append(("changed", "invalidated"))
         if "--cancel" in sys.argv:
             stages.append(("cancel","cancelled"))
         if "--watch" in sys.argv:
             stages.extend([("watch","closing"),("revoke","revoked")])
         if "--service" in sys.argv:
             stages.append(("service","stopped"))
-        for mode,expected in stages:
+        for index,(mode,expected) in enumerate(stages):
             result.clear()
             checked = []
-            if mode in ("recommend", "exclude"):
-                env["CUSTODIAN_RUN_ID"] = str(uuid.uuid4())
+            # A restored item can receive a delayed metadata update. Separate
+            # happy paths from the explicit stale-file regression below.
+            if index == 0 or mode in ("recommend", "exclude", "changed"):
+                base = work / str(index)
+                env, project, release, old, eligible, controls, original = fixture(base, recommend)
             if mode=="conflict":
                 old.write_bytes(b"new file")
             if mode=="cancel":
@@ -169,6 +183,9 @@ def exercise(base):
                     checkpoints = ["stage-cancelled"] if mode == "exclude" else []
                     check(checked == checkpoints + ["stage-before", "stage-executed"], "missing checks")
                     check(all(digest(p) == h for p, h in eligible.items()), "restored digest mismatch")
+                if mode=="changed":
+                    check(checked == ["stage-change"],"metadata probe missing")
+                    check(all(digest(p)==h for p,h in eligible.items()),"stale selection moved")
                 if mode=="conflict":
                     check(old.read_bytes()==b"new file","conflicting file replaced")
                     old.rename(project/"retained-conflict")

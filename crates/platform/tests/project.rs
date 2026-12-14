@@ -211,6 +211,7 @@ impl Platform for DenyMoves {
 fn changed_release_evidence_invalidates_preview() {
     use std::os::unix::fs::PermissionsExt;
     for change in [
+        "old_file_mode",
         "root_mode",
         "parent_mode",
         "git",
@@ -224,6 +225,10 @@ fn changed_release_evidence_invalidates_preview() {
         let preview = f.preview(&mut engine);
         let current = f.repo.join("release/lab-2.0.0.dmg");
         match change {
+            "old_file_mode" => {
+                let mode = f.target().metadata().unwrap().permissions().mode();
+                fs::set_permissions(f.target(), fs::Permissions::from_mode(mode ^ 0o200)).unwrap();
+            }
             "root_mode" | "parent_mode" => {
                 let path = if change == "root_mode" {
                     f.repo.clone()
