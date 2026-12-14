@@ -14,6 +14,49 @@
     }
     throw Error()
   }
+  // Measure a static copy at the minimum supported viewport. No second
+  // application, IPC connection or scan is started inside this frame.
+  async function checkCompact(action, selector) {
+    if (qa.mode !== 'recommend') return
+    const frame = document.createElement('iframe')
+    frame.width = '650'
+    frame.height = '540'
+    frame.style.cssText = 'position:fixed;left:0;top:0;border:none;opacity:0;pointer-events:none'
+    document.body.append(frame)
+    try {
+      const doc = frame.contentDocument
+      doc.open()
+      doc.write('<!doctype html><html lang="zh-CN"><head></head><body></body></html>')
+      doc.close()
+      const css = $('link[rel="stylesheet"]').cloneNode()
+      css.href = $('link[rel="stylesheet"]').href
+      doc.head.append(css)
+      doc.body.append($('#root').cloneNode(true))
+      await wait('compact-css-' + action, () =>
+        css.sheet && doc.defaultView.getComputedStyle(doc.querySelector(selector)).borderRadius !== '0px'
+      )
+      step = 'compact-' + action
+      const rect = doc.querySelector(selector).getBoundingClientRect()
+      if (doc.documentElement.scrollWidth > 650) {
+        const first = [...doc.querySelectorAll('#root *')].find(
+          (el) => el.getBoundingClientRect().right > 650,
+        )
+        await report('stage-overflow-' + first?.tagName + '-' + first?.classList[0])
+      }
+      await report('stage-compact-' + action + '-' +
+        [rect.left, rect.top, rect.right, rect.bottom, doc.documentElement.scrollWidth,
+         doc.defaultView.innerWidth, doc.defaultView.innerHeight].map(Math.ceil).join('-'))
+      if (
+        !rect.width || !rect.height ||
+        rect.left < 0 || rect.top < 0 ||
+        rect.right > 650 || rect.bottom > 540 ||
+        doc.documentElement.scrollWidth > 650
+      )
+        throw Error()
+    } finally {
+      frame.remove()
+    }
+  }
   async function recommendations() {
     const controls = (name) => [
       ...document.querySelectorAll('[data-testid="recommend-' + name + '"]'),
@@ -30,10 +73,12 @@
       clicks++
       node.click()
     }
+    await checkCompact('scan', '.welcome-form .blackbtn')
     const start = performance.now()
     $('.welcome-form .blackbtn').click()
     await wait('recommendations', () => ready('review'))
     const scanned = performance.now()
+    await checkCompact('review', '[data-testid="recommend-review"]')
     await wait('source-icons', () => {
       const icons = [...document.querySelectorAll('#agent-list img')]
       return icons.length === 2 && icons.every((icon) => icon.naturalWidth > 0)

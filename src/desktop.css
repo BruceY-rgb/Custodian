@@ -158,3 +158,65 @@ body {
 .detail-error { color: var(--error); overflow-wrap: anywhere; }
 .detail-head .git-indicator { max-width: 100%; }
 .detail-head .detail-summary { margin-top: 9px; }
+
+/* The narrow layout uses a horizontal rail below the title bar controls. */
+@media (max-width: 720px) {
+  .shell .rail {
+    height: auto;
+    padding-left: 78px;
+  }
+}
+@media (max-height: 700px), (max-width: 720px) {
+  .welcome {
+    padding: 0 14px 12px;
+  }
+  .welcome .welcome-bar {
+    min-height: 46px;
+    padding-left: 66px;
+  }
+  .welcome .welcome-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: 10px;
+    margin-block: auto;
+    padding-block: 4px;
+  }
+  .welcome .welcome-cover,
+  .welcome .dock-preview,
+  .welcome .welcome-form {
+    min-height: 0;
+    padding: 14px;
+  }
+  .welcome .welcome-cover h1 {
+    font-size: 26px;
+    margin: auto 0 8px;
+  }
+  .welcome .welcome-form h2 {
+    margin-bottom: 8px;
+    font-size: 20px;
+  }
+  .welcome .source-option {
+    padding: 5px 10px;
+  }
+  .welcome .source-details small {
+    white-space: nowrap;
+  }
+  .welcome .rec-option {
+    margin: 9px 0 4px;
+  }
+  .welcome .welcome-help,
+  .welcome .rec-folder {
+    margin-bottom: 8px;
+  }
+  .welcome .welcome-actions {
+    padding-top: 9px;
+  }
+}
+
+/* A long local path must not widen the tool list's implicit grid track. */
+.welcome .source-list {
+  grid-template-columns: minmax(0, 1fr);
+}
+.welcome .source-option {
+  min-width: 0;
+}
