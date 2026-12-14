@@ -209,3 +209,21 @@ impl Platform for NativePlatform {
         unavailable()
     }
 }
+
+#[cfg(target_os = "macos")]
+pub fn choose_project() -> PResult<Option<String>> {
+    use std::ffi::{c_char, CStr};
+    extern "C" {
+        fn custodian_choose_project(result: *mut c_char, capacity: usize) -> i32;
+    }
+    let mut path = [0u8; libc::PATH_MAX as usize];
+    match unsafe { custodian_choose_project(path.as_mut_ptr().cast(), path.len()) } {
+        0 => Ok(None),
+        1 => CStr::from_bytes_until_nul(&path)
+            .ok()
+            .and_then(|s| s.to_str().ok())
+            .map(|s| Some(s.to_owned()))
+            .ok_or_else(|| "文件夹名称无法读取".into()),
+        _ => Err("无法打开文件夹选择窗口，请重试".into()),
+    }
+}

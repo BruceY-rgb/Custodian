@@ -295,3 +295,95 @@ test('confirmation requires exact distinct IDs, roots, paths and allocated bytes
   assert.equal(check(plan, [b]), false)
   assert.equal(check(plan, [a, a]), false)
 })
+
+test('mixed recommendations separate programs and retained files from move targets', () => {
+  const data = {
+    id: 'current',
+    projects: 2,
+    bytes: 3072,
+    protected: 1,
+    warnings: [],
+    items: [
+      {
+        id: 'cache',
+        kind: '编译缓存',
+        root: '/a/app',
+        path: 'tsconfig.tsbuildinfo',
+        bytes: 1024,
+        selectable: true,
+      },
+      {
+        id: 'release',
+        kind: '旧版发布包',
+        root: '/b/app',
+        path: 'release/app-1.0.0.dmg',
+        bytes: 2048,
+        selectable: true,
+      },
+    ],
+    retained: [
+      {
+        root: '/a/app',
+        path: 'release/app-2.0.0.dmg',
+        kind: '安装包',
+        reason: '保留当前版本',
+      },
+    ],
+    observed: [
+      {
+        root: '/a/app',
+        kind: '监听服务',
+        name: 'tool',
+        pid: 30,
+        ports: [5001],
+        reason: '保留',
+      },
+      {
+        root: '/a/app',
+        kind: '项目副本',
+        location: '/other/app',
+        reason: '只核对登记',
+      },
+    ],
+  }
+  const text = render('CleanupSuggestions', { data })
+  for (const expected of [
+    '建议回收 2 个文件 · 3 KiB',
+    '编译缓存 · 1 项 · 1 KiB',
+    '旧安装包 · 1 项 · 2 KiB',
+    '已保留 3 项',
+    '端口 5001',
+    '/other/app',
+    '保留当前版本',
+  ])
+    assert.ok(text.includes(expected), expected)
+  assert.doesNotMatch(text, /停止服务|已释放|已完成任务/)
+  assert.equal(
+    ui.exports.matchesSelection(
+      {
+        ...data,
+        items: [{ ...data.items[0], kind: '旧版发布包' }, data.items[1]],
+      },
+      data.items,
+    ),
+    false,
+  )
+})
+
+test('macOS has a folder path independent of an installed agent or typed path', () => {
+  const ws = { scans: [], sources: [{ name: '隔离样例', path: '/test' }] }
+  const text = render('Welcome', { ws, platform: 'macOS', busy: false })
+  assert.match(text, /自己选一个项目文件夹/)
+  assert.doesNotMatch(text, /自动查找旧安装包/)
+  const live = render('Welcome', {
+    ws: { ...ws, sources: [{ name: 'Codex', path: '/example' }] },
+    platform: 'macOS',
+    busy: false,
+  })
+  assert.match(live, /自动查找旧安装包/)
+  assert.match(live, /不保存源码/)
+  assert.match(
+    render('ProjectCleanup', { chooseFolder: () => null }),
+    /选择文件夹/,
+  )
+})

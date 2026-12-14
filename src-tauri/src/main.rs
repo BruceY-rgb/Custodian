@@ -146,6 +146,15 @@ enum Request {
     PrepareBaseline,
     RunBaseline,
 }
+// Synchronous command keeps AppKit's modal panel on the UI thread.
+#[tauri::command]
+fn choose_project() -> Result<Option<String>> {
+    #[cfg(target_os = "macos")]
+    return custodian_platform::choose_project();
+    #[cfg(not(target_os = "macos"))]
+    Err("本平台请从列表选择项目".into())
+}
+
 #[tauri::command]
 async fn workbench(app: AppHandle, request: Request) -> Result<Value> {
     if matches!(request, Request::CloseWindow) {
@@ -324,7 +333,7 @@ fn main() {
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
-        .invoke_handler(tauri::generate_handler![workbench])
+        .invoke_handler(tauri::generate_handler![workbench, choose_project])
         .setup(|app| {
             let data = data_dir(app.path().app_local_data_dir()?)?;
             let host = init_host(&data)?;

@@ -104,3 +104,7 @@ export const native = isTauri()
 export function command<T = unknown>(request: Request): Promise<T> {
   return invoke<T>('workbench', { request })
 }
+
+export function chooseProject() {
+  return invoke<string | null>('choose_project')
+}

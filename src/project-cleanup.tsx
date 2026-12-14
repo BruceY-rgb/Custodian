@@ -109,7 +109,7 @@ function CleanupPreview({
       <h2 id="pc-preview-title">确认移入废纸篓</h2>
       <code>{inventory.root}</code>
       <div className="pc-caution">
-        旧安装包可能是唯一副本。请确认其他会话不再需要这些文件。同卷回收不会立即释放等量磁盘空间。
+        旧安装包可能是唯一副本。移除缓存后下次编译可能变慢。移入废纸篓不会立即释放等量空间。
       </div>
       <h3>
         将处理 · {plan.items.length} 项 · {bytes(plan.bytes)}
@@ -148,10 +148,12 @@ function CleanupPreview({
 export function ProjectCleanup({
   scan,
   initialRoot,
+  chooseFolder,
   invalidate,
 }: {
   scan?: Scan
   invalidate?: () => void
+  chooseFolder?: () => Promise<string | null>
   initialRoot?: string
 }) {
   const [agent, setAgent] = useState('')
@@ -404,7 +406,7 @@ export function ProjectCleanup({
             spellCheck={false}
             autoComplete="off"
             value={root}
-            placeholder="输入本机项目目录的绝对路径"
+            placeholder="选择一个项目文件夹，或粘贴路径"
             disabled={!!busy}
             onChange={(e) => {
               setAgent('')
@@ -412,6 +414,28 @@ export function ProjectCleanup({
               changeRoot(e.target.value)
             }}
           />
+          {chooseFolder && (
+            <button
+              type="button"
+              className="softbtn"
+              disabled={!!busy}
+              data-testid="choose-folder"
+              onClick={async () => {
+                try {
+                  const folder = await chooseFolder()
+                  if (folder) {
+                    setAgent('')
+                    setSession('')
+                    changeRoot(folder)
+                  }
+                } catch (e) {
+                  setError(String(e))
+                }
+              }}
+            >
+              选择文件夹
+            </button>
+          )}
           <button
             type="submit"
             className="blackbtn"
@@ -427,8 +451,8 @@ export function ProjectCleanup({
             ? `上次工作区扫描中，${sources.join('、')} 有 ${linked.length} 条记录关联此目录。`
             : keys.size > 1
               ? '同一路径对应多个目录身份，关联未知，请重新扫描。'
-              : '可从会话定位项目，也可直接输入路径。'}
-          扫描范围为整个指定项目，关联记录不能证明独占。
+              : '可以直接选择项目文件夹。'}
+          检查整个项目。核对缓存时会在本机计算源文件指纹，不保存源码。
         </p>
       </form>
       {busy && (
@@ -466,10 +490,9 @@ export function ProjectCleanup({
         <div className="pc-guide">
           <Glyph name="disk" />
           <div>
-            <h2>检查项目占用与旧发布包</h2>
+            <h2>检查项目占用</h2>
             <p>
-              在 Node / Electron 项目中查看文件与目录占用。仅支持手动回收
-              release 目录中通过核验的旧版 DMG 安装包。源码和会话历史始终保留。
+              查看文件与目录占用，回收核实过的旧安装包和编译缓存。源码及会话历史会保留。
             </p>
           </div>
         </div>
@@ -526,7 +549,7 @@ export function ProjectCleanup({
           ))}
           {!!recommended.length && !selected.length && (
             <div className="pc-actions">
-              <strong>本页有 {recommended.length} 份旧安装包可回收</strong>
+              <strong>本页有 {recommended.length} 项可回收</strong>
               <button
                 className="blackbtn"
                 disabled={!!busy}
@@ -541,7 +564,7 @@ export function ProjectCleanup({
           )}
           {!!items.length && (
             <p className="pc-note">
-              按占用从大到小排列。切换筛选会清空选择。仅可回收通过核验的旧发布包。
+              按占用从大到小排列。切换筛选会清空选择。只可回收通过核验的旧安装包和编译缓存。
             </p>
           )}
           {!items.length && (

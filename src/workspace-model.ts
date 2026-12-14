@@ -70,11 +70,24 @@ export interface RecommendationPlan {
     path: string
     bytes: number
     reason: string
+    kind: string
     selectable: boolean
   }[]
   bytes: number
 }
+export type Observation = {
+  root: string
+  kind: string
+  reason: string
+  path?: string
+  location?: string
+  name?: string
+  pid?: number
+  ports?: number[] | null
+}
 export interface Recommendations extends RecommendationPlan {
+  observed?: Observation[]
+  retained?: Observation[]
   projects: number
   protected: number
   warnings: string[]

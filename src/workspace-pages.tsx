@@ -37,12 +37,14 @@ export function Welcome({
   scan,
   skip,
   cancelRecommendations,
+  chooseFolder,
   suggested = true,
 }: {
   ws: Workspace
   platform: string
   busy: boolean
   scan: (scope: string[], recommendations: boolean) => void
+  chooseFolder?: () => void
   suggested?: boolean
   cancelRecommendations?: () => void
   skip: () => void
@@ -72,9 +74,9 @@ export function Welcome({
               <Glyph name="scan" /> 本机工作空间 · 监控范围
             </p>
             <h1>
-              扫描本机的
+              看看哪些文件
               <br />
-              <em>Agent</em>。
+              <em>可以清理</em>。
             </h1>
             <p className="welcome-lead">
               读取所选工具的会话标题、关联项目和最近活动。
@@ -117,10 +119,9 @@ export function Welcome({
                   onChange={(e) => setRecommend(e.target.checked)}
                 />
                 <span>
-                  自动查找可回收的旧安装包
+                  自动查找旧安装包和可再生成的缓存
                   <small>
-                    检查关联 Git 项目的发布配置和 release 下的
-                    DMG，仅限本次及本窗口内的复扫。
+                    检查关联项目中的安装包、配置、缓存、目录名称和副本登记。核对缓存时会在本机计算源文件指纹，不保存源码。
                   </small>
                 </span>
               </label>
@@ -129,8 +130,20 @@ export function Welcome({
               <Glyph name="lock" />{' '}
               {scope.includes(fixtureName)
                 ? '隔离样例会创建测试文件，单独体验，不计入真实项目建议。'
-                : '仅在本机检查。源码、工作树和会话记录会保留。'}
+                : '程序与端口只作本机观察。仅在本窗口内复用检查范围。'}
             </p>
+            {platform === 'macOS' && (
+              <button
+                type="button"
+                data-testid="welcome-folder"
+                className="softbtn rec-folder"
+                disabled={busy}
+                onClick={chooseFolder}
+              >
+                <Glyph name="folder" />
+                自己选一个项目文件夹
+              </button>
+            )}
             <div className="welcome-actions">
               {busy && live && recommend ? (
                 <button className="bare-action" onClick={cancelRecommendations}>
@@ -541,7 +554,7 @@ export function Overview({
                 </button>
               ))}
               <p className="plot-foot">
-                按会话主记录统计。仅有压缩索引时可单独检查项目。
+                按会话主记录统计。只有索引时可单独检查项目。
               </p>
             </div>
           ) : total > 0 ? (

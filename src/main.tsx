@@ -6,7 +6,7 @@ import {
   type ReactNode,
 } from 'react'
 import { createRoot } from 'react-dom/client'
-import { command, native, type Snapshot } from './bridge'
+import { chooseProject, command, native, type Snapshot } from './bridge'
 import { Glyph, SourceMark } from './glyph'
 import { Operations, type Section } from './operations'
 import { SessionDetail } from './session-detail'
@@ -337,6 +337,18 @@ function App() {
           ws={ws}
           busy={busy}
           platform={platform}
+          chooseFolder={async () => {
+            try {
+              const folder = await chooseProject()
+              if (folder) {
+                navigate('projects')
+                setProjectRoot(folder)
+                setWelcome(false)
+              }
+            } catch (e) {
+              setError(String(e))
+            }
+          }}
           suggested={automatic}
           cancelRecommendations={cancelRecommendations}
           scan={(scope, auto) => {
@@ -458,10 +470,10 @@ function App() {
                 <div className="pc-page rec-summary">
                   <div className="rec-line">
                     <div>
-                      <h2>查找可回收的旧安装包</h2>
+                      <h2>查找旧安装包和可再生成的缓存</h2>
                       <p>
-                        本窗口内扫描 {current.scope.join('、')} 的会话及关联 Git
-                        项目的发布配置和 release 下的 DMG。
+                        本窗口内扫描 {current.scope.join('、')}{' '}
+                        的会话、项目配置、安装包、缓存、目录与端口。仅在本机计算源文件指纹，不保存源码。
                       </p>
                     </div>
                     <button
@@ -484,6 +496,7 @@ function App() {
             {page === 'projects' && (
               <ProjectCleanup
                 invalidate={invalidate}
+                chooseFolder={platform === 'macOS' ? chooseProject : undefined}
                 scan={current}
                 initialRoot={projectRoot}
               />

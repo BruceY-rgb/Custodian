@@ -23,6 +23,8 @@
       if (!(await report('stage-' + stage)).ok) throw Error()
     }
     const exclude = qa.mode === 'exclude'
+    const category = qa.mode === 'category'
+    const mixed = ['mixed', 'category', 'cache-changed'].includes(qa.mode)
     let clicks = 0
     const click = (node) => {
       clicks++
@@ -36,7 +38,23 @@
       const icons = [...document.querySelectorAll('#agent-list img')]
       return icons.length === 2 && icons.every((icon) => icon.naturalWidth > 0)
     })
-    if (qa.mode === 'changed') {
+    if (mixed) {
+      await wait('retained', () => {
+        const text = ready('retained')?.textContent || ''
+        return (
+          [
+            'dist',
+            'node_modules',
+            'tsconfig.notes.tsbuildinfo',
+            'tsconfig.tsbuildinfo',
+            'worktree-placeholder',
+            '端口 ' + qa.ports[0],
+          ].every((name) => text.includes(name)) &&
+          !text.includes('端口 ' + qa.ports[1])
+        )
+      })
+    }
+    if (qa.mode === 'changed' || qa.mode === 'cache-changed') {
       await checkFiles('change')
       click(ready('review'))
       await wait('changed', () =>
@@ -71,6 +89,31 @@
     const at = performance.now()
     const boxes = await review()
     const reviewed = performance.now()
+    if (mixed) {
+      const groups = controls('category')
+      const byName = (name) =>
+        groups.find((box) => box.closest('label')?.textContent.includes(name))
+      if (
+        groups.length !== 2 ||
+        groups.some((box) => !box.checked || box.disabled) ||
+        !byName('旧安装包') ||
+        !byName('编译缓存')
+      )
+        throw Error()
+      if (category) {
+        click(byName('旧安装包'))
+        await wait('exclude-category', () => {
+          const selected = controls('include').filter((box) => box.checked)
+          return (
+            selected.length === 1 &&
+            selected[0]
+              .closest('label')
+              ?.textContent.includes('tsconfig.tsbuildinfo') &&
+            ready('execute')
+          )
+        })
+      }
+    }
     if (exclude) {
       const skip = boxes.find((box) =>
         box.closest('label')?.textContent.includes('lab-0.9.0.dmg'),
@@ -86,18 +129,23 @@
     await checkFiles('before')
     const confirmed = performance.now()
     click(ready('execute'))
-    const count = qa.targets.length - Number(exclude)
+    const count = category ? 1 : qa.targets.length - Number(exclude)
     await wait(
       'result',
       () => ready('result') && controls('restore').length === count,
     )
     const finished = performance.now()
     await checkFiles('executed')
-    for (let n = count; n > 0; n--) {
-      ;(await wait('restore', () => ready('restore'))).click()
-      await wait('restored', () => controls('restore').length === n - 1)
+    if (qa.mode === 'mixed') {
+      ;(await wait('restore-all', () => ready('restore-all'))).click()
+      await wait('all-restored', () => controls('restore').length === 0)
+    } else {
+      for (let n = count; n > 0; n--) {
+        ;(await wait('restore', () => ready('restore'))).click()
+        await wait('restored', () => controls('restore').length === n - 1)
+      }
     }
-    if (clicks !== (exclude ? 5 : 2)) throw Error()
+    if (clicks !== (exclude ? 5 : category ? 3 : 2)) throw Error()
     await report(
       'stage-' +
         qa.mode +
@@ -213,7 +261,17 @@
       const close = await wait('close', () => button('关闭窗口，保留后台'))
       await report('closing')
       close.click()
-    } else if (['move', 'recommend', 'exclude', 'changed'].includes(qa.mode)) {
+    } else if (
+      [
+        'move',
+        'recommend',
+        'exclude',
+        'changed',
+        'mixed',
+        'category',
+        'cache-changed',
+      ].includes(qa.mode)
+    ) {
       await wait('welcome', () => $('.welcome-form'))
       for (const box of document.querySelectorAll('.source-option input')) {
         if (box.checked === box.getAttribute('aria-label').includes('隔离样例'))

@@ -403,7 +403,7 @@ impl Engine {
             return Err("当前平台的原生历史动作尚待独立验收".into());
         }
         if row["storage"] == "jsonl.zst" {
-            return Err("压缩记录仅支持索引核查，未验证原生处置".into());
+            return Err("压缩记录仅支持查看，未验证原生处置".into());
         }
         if row["archived"] == true {
             return Err("已归档记录仅可查阅".into());

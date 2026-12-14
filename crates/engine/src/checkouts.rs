@@ -39,6 +39,19 @@ fn line(path: &Path, root: &fs::Metadata) -> Option<String> {
     Some(text)
 }
 
+// A linked checkout may be the only path in an agent record. Inspect
+// its local marker without following the pointer into another project.
+#[cfg(target_os = "macos")]
+pub(super) fn linked_marker(root: &Path) -> bool {
+    root.symlink_metadata()
+        .ok()
+        .and_then(|m| line(&root.join(".git"), &m))
+        .is_some_and(|s| {
+            s.strip_prefix("gitdir: ")
+                .is_some_and(|p| !p.trim().is_empty())
+        })
+}
+
 fn row(path: &Path, registration: &Path, root: &fs::Metadata, main: bool) -> Option<Value> {
     let head = line(&registration.join("HEAD"), root)?;
     let branch = head

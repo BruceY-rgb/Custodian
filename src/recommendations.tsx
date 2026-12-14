@@ -5,6 +5,7 @@ import { ReceiptLine, type ProjectReceipt } from './project-cleanup'
 import {
   bytes,
   type Recommendations,
+  type Observation,
   type RecommendationPlan,
 } from './workspace-model'
 
@@ -23,12 +24,60 @@ export function matchesSelection(
       !item.selectable ||
       row.root !== item.root ||
       row.path !== item.path ||
+      row.kind !== item.kind ||
       row.bytes !== item.bytes
     )
       return false
     selected.delete(item.id)
   }
   return plan.bytes === selection.reduce((total, row) => total + row.bytes, 0)
+}
+
+type Row = RecommendationPlan['items'][number]
+function category(item: Row) {
+  return item.kind === '编译缓存' ? '编译缓存' : '旧安装包'
+}
+
+function groups(items: Row[]) {
+  return [...new Set(items.map(category))].map((label) => {
+    const rows = items.filter((item) => category(item) === label)
+    return {
+      label,
+      rows,
+      total: rows.reduce((sum, item) => sum + item.bytes, 0),
+    }
+  })
+}
+
+function Preserved({ rows }: { rows: Observation[] }) {
+  if (!rows.length) return null
+  const services = rows.filter((r) => r.ports?.length).length
+  const copies = rows.filter((r) => r.kind.startsWith('项目副本')).length
+  return (
+    <details data-testid="recommend-retained" className="rec-kept">
+      <summary>
+        已保留 {rows.length} 项
+        {services > 0 && ' · ' + services + ' 个监听服务'}
+        {copies > 0 && ' · ' + copies + ' 个项目副本或登记'} · 查看原因
+      </summary>
+      <div className="rec-records">
+        {rows.map((item, i) => (
+          <div key={i}>
+            <strong>
+              {item.kind} {item.name} {item.pid && '· 进程号 ' + item.pid}
+            </strong>
+            {item.ports?.map((port) => <span key={port}> · 端口 {port}</span>)}
+            {item.pid && !item.ports && ' · 端口未核实'}
+            <p>{item.reason}</p>
+            <code dir="ltr">
+              {item.location ??
+                (item.path ? item.root + '/' + item.path : item.root)}
+            </code>
+          </div>
+        ))}
+      </div>
+    </details>
+  )
 }
 
 function Review({
@@ -95,6 +144,17 @@ function Review({
       finish([], String(e) + '。请查看项目清理记录后重新扫描。')
     }
   }
+  const categories = groups(data.items)
+  function select(rows: Row[], checked: boolean) {
+    const next = new Set(ids)
+    for (const item of rows) {
+      if (checked) next.add(item.id)
+      else next.delete(item.id)
+    }
+    setPreview(undefined)
+    setError('')
+    setIds(next)
+  }
   const checking = !!ids.size && !preview && !error
   return (
     <dialog
@@ -106,11 +166,39 @@ function Review({
         if (!lock.current) close()
       }}
     >
-      <h2 id="rec-title">将所选旧安装包移入废纸篓？</h2>
-      <p>保留当前版本、源码和会话记录。取消勾选即可保留某个旧版本。</p>
+      <h2 id="rec-title">将所选文件移入废纸篓？</h2>
+      <p>已选中核实过的文件。取消勾选即可保留。源码和会话记录会保留。</p>
       <div className="pc-caution">
-        旧包可能是唯一副本，请确认不再需要。移入废纸篓不会立即释放等量空间。
+        {categories.some((g) => g.label === '旧安装包') &&
+          '旧安装包可能是唯一副本。'}
+        {categories.some((g) => g.label === '编译缓存') &&
+          '清理缓存后，下次编译可能稍慢。'}
+        废纸篓内的文件仍占用空间。
       </div>
+      {categories.length > 1 && (
+        <div className="rec-categories">
+          {categories.map(({ rows, label, total }) => {
+            const selected = rows.filter((row) => ids.has(row.id)).length
+            return (
+              <label key={label}>
+                <input
+                  type="checkbox"
+                  checked={selected === rows.length}
+                  ref={(node) => {
+                    if (node)
+                      node.indeterminate =
+                        selected > 0 && selected < rows.length
+                  }}
+                  data-testid="recommend-category"
+                  disabled={moving || checking}
+                  onChange={(e) => select(rows, e.target.checked)}
+                />
+                {label} · {selected}/{rows.length} · 共 {bytes(total)}
+              </label>
+            )
+          })}
+        </div>
+      )}
       <div className="pc-rows">
         {data.items.map((item) => (
           <label className="pc-row" key={item.id}>
@@ -119,17 +207,11 @@ function Review({
               data-testid="recommend-include"
               checked={ids.has(item.id)}
               disabled={moving || checking}
-              onChange={(e) => {
-                const next = new Set(ids)
-                if (e.target.checked) next.add(item.id)
-                else next.delete(item.id)
-                setPreview(undefined)
-                setError('')
-                setIds(next)
-              }}
+              onChange={(e) => select([item], e.target.checked)}
             />
             <span>
-              <strong>{item.path.split('/').pop()}</strong>
+              <strong>{item.path.split('/').pop()}</strong>{' '}
+              <small>{category(item)}</small>
               <code dir="ltr">
                 {item.root}/{item.path}
               </code>
@@ -198,34 +280,60 @@ export function CleanupSuggestions({
   const [receipts, setReceipts] = useState<ProjectReceipt[]>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  async function restore(receiptId: string) {
+  const restorable = receipts?.filter((row) => row.canRestore) ?? []
+  const restoring = useRef(false)
+  async function restore(ids: string[]) {
+    if (restoring.current || !ids.length) return
+    restoring.current = true
     setBusy(true)
     setError('')
+    const failures: string[] = []
     try {
-      const restored = await command<ProjectReceipt>({
-        action: 'restore_project',
-        receiptId,
-      })
-      setReceipts((rows) =>
-        rows?.map((r) => (r.id === receiptId ? restored : r)),
-      )
-    } catch (e) {
-      setError(String(e))
+      for (const receiptId of ids) {
+        try {
+          const value = await command<ProjectReceipt>({
+            action: 'restore_project',
+            receiptId,
+          })
+          setReceipts((rows) =>
+            rows?.map((row) => (row.id === receiptId ? value : row)),
+          )
+        } catch (e) {
+          failures.push(String(e))
+        }
+      }
+      if (failures.length)
+        setError(failures.length + ' 项未能恢复。' + failures[0])
     } finally {
       setBusy(false)
+      restoring.current = false
     }
   }
-  if (receipts)
+  if (receipts) {
+    const restored = receipts.filter((r) => r.status === '已恢复').length
+    const other = receipts.length - restorable.length - restored
     return (
       <section className="pc-page pc-result" data-testid="recommend-result">
         <div className="pc-actions">
           <h2 role="status">
-            本次清理 · 可恢复 {receipts.filter((r) => r.canRestore).length} 项
+            已移入 {restorable.length} 项 · 已恢复 {restored} 项
+            {other > 0 && ' · 跳过或待核实 ' + other + ' 项'}
           </h2>
+          {restorable.length > 1 && (
+            <button
+              className="blackbtn"
+              data-testid="recommend-restore-all"
+              disabled={busy}
+              onClick={() => void restore(restorable.map((r) => r.id))}
+            >
+              {busy ? '正在恢复…' : '全部恢复'}
+            </button>
+          )}
           <button className="softbtn" disabled={busy} onClick={refresh}>
             重新扫描
           </button>
         </div>
+        <p>在「项目清理」中也能找到记录。原位置出现同名文件时不会覆盖。</p>
         {error && (
           <div role="alert" className="pc-alert">
             {error}
@@ -236,13 +344,16 @@ export function CleanupSuggestions({
             key={row.id}
             receipt={row}
             restoreTestId="recommend-restore"
-            restore={restore}
+            restore={(id) => void restore([id])}
             busy={busy}
           />
         ))}
       </section>
     )
+  }
   const count = data?.items.length ?? 0
+  const categories = groups(data?.items ?? [])
+  const retained = [...(data?.retained ?? []), ...(data?.observed ?? [])]
   return (
     <section className="pc-page rec-summary" aria-label="清理建议">
       <div className="rec-line">
@@ -250,36 +361,42 @@ export function CleanupSuggestions({
           <Glyph name="scan" />
         </span>
         <div>
+          <p>
+            全部所选来源 ·{' '}
+            {data ? '已检查 ' + data.projects + ' 个项目' : '尚无有效建议'}
+          </p>
           <h2>
             {count
-              ? '建议回收 ' + count + ' 份旧安装包 · ' + bytes(data!.bytes)
+              ? '建议回收 ' +
+                count +
+                (categories.length === 1 && categories[0].label === '旧安装包'
+                  ? ' 份旧安装包'
+                  : ' 个文件') +
+                ' · ' +
+                bytes(data!.bytes)
               : !data
                 ? '重新扫描以获取清理建议'
                 : data.warnings.length
                   ? '已核实范围内暂无建议'
-                  : '没有发现可回收的旧安装包'}
+                  : data.projects
+                    ? '没有发现可推荐的安装包或编译缓存'
+                    : '没有找到可以检查的项目'}
           </h2>
-          {data && (
-            <p>
-              全部所选来源 · 已检查 {data.projects} 个 Git 项目 · 保留{' '}
-              {data.protected} 个其他 DMG
+          {categories.map(({ label, total, rows }) => (
+            <p key={label} className="rec-type">
+              <strong>
+                {label} · {rows.length} 项 · {bytes(total)}
+              </strong>{' '}
+              {label === '编译缓存'
+                ? '可以重新生成，下次编译可能稍慢'
+                : '项目中已有当前版本，旧包可能是唯一副本'}
             </p>
-          )}
-          {count > 0 && (
-            <p>
-              包名匹配、版本较旧、当前包仍在，旧包已被 Git
-              忽略。可在确认前调整。
-            </p>
-          )}
+          ))}
+          <p>
+            {count ? '确认前可以取消勾选。' : ''}
+            源码、会话和项目副本会保留，程序不会被停止。
+          </p>
           {issue && <p role="status">{issue}</p>}
-          {!!data?.warnings.length && (
-            <details>
-              <summary>仅覆盖部分项目 · 查看原因</summary>
-              {data.warnings.map((w) => (
-                <p key={w}>{w}</p>
-              ))}
-            </details>
-          )}
         </div>
         {count ? (
           <button
@@ -295,6 +412,19 @@ export function CleanupSuggestions({
           </button>
         )}
       </div>
+      {(retained.length > 0 || !!data?.warnings.length) && (
+        <div className="rec-disclosures">
+          <Preserved rows={retained} />
+          {!!data?.warnings.length && (
+            <details>
+              <summary>仅覆盖部分项目 · 查看原因</summary>
+              {data.warnings.map((w) => (
+                <p key={w}>{w}</p>
+              ))}
+            </details>
+          )}
+        </div>
+      )}
       {open && data && (
         <Review
           data={data}

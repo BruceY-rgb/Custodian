@@ -3,6 +3,8 @@
 mod checkouts;
 mod history_actions;
 mod project;
+#[cfg(target_os = "macos")]
+mod resources;
 mod session_metadata;
 mod watch;
 mod workspace;
@@ -62,6 +64,8 @@ pub struct ProcessReading {
     pub files: Vec<String>,
     pub project: Option<String>,
     pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listening_ports: Option<Vec<u16>>,
 }
 
 pub trait Platform: Send + Sync {

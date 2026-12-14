@@ -60,8 +60,30 @@ fn metadata_row(
         .filter(|u| !u.is_nil())
         .ok_or("文件名缺少原生会话 ID")?;
     let mut lookup = path.to_owned();
-    if compressed && !index.contains_key(path) {
-        lookup = path.with_extension("");
+    if source == "Codex" && !index.is_empty() {
+        let alias = if compressed {
+            path.with_extension("")
+        } else {
+            path.with_extension("jsonl.zst")
+        };
+        if let (Some(a), Some(b)) = (index.get(path), index.get(&alias)) {
+            let conflict = a["ambiguous"] == true
+                || b["ambiguous"] == true
+                || a["nativeId"] != b["nativeId"]
+                || a["cwd"] != b["cwd"];
+            // Both index paths were reconciled with this physical record.
+            for key in [path, alias.as_path()] {
+                if let Some(entry) = index.get_mut(key) {
+                    entry["observed"] = json!(true);
+                }
+            }
+            if conflict {
+                return Err("普通记录与压缩记录的索引身份冲突");
+            }
+        }
+        if !index.contains_key(path) {
+            lookup = alias;
+        }
     }
     let mut row = index
         .get_mut(&lookup)
@@ -75,22 +97,12 @@ fn metadata_row(
     if row["ambiguous"] == true || indexed_id.is_some_and(|s| Uuid::parse_str(s) != Ok(id)) {
         return Err("索引与文件身份冲突");
     }
-    if compressed {
-        // Read only the frame signature. The index is discovery evidence, never an execution permit.
-        let mut magic = [0; 4];
-        if fs::File::open(path)
-            .and_then(|mut f| f.read_exact(&mut magic))
-            .is_err()
-            || magic != [0x28, 0xb5, 0x2f, 0xfd]
-        {
-            return Err("压缩记录不可读或格式无效");
-        }
-        if indexed_id.is_none() {
-            return Err("压缩记录缺少匹配的原生索引");
-        }
-        row["evidence"] = json!("索引与压缩文件名匹配，未核验内容");
+    let header = if compressed {
+        session_metadata::compressed_header(path)?
     } else {
-        let header = session_metadata::read_header(path, source);
+        Some(session_metadata::read_header(path, source))
+    };
+    if let Some(header) = header {
         if header["nativeId"]
             .as_str()
             .and_then(|s| Uuid::parse_str(s).ok())
@@ -113,7 +125,16 @@ fn metadata_row(
                 row[field] = header[field].clone();
             }
         }
-        row["evidence"] = json!("已核对记录头部和文件名");
+        row["evidence"] = if compressed {
+            json!("已核对压缩记录首行与文件名，未核验后续内容")
+        } else {
+            json!("已核对记录头部和文件名")
+        };
+    } else if indexed_id.is_some() {
+        row["cwdFromHeader"] = json!(false);
+        row["evidence"] = json!("索引与压缩文件名匹配，未核验内容，仅用于查找");
+    } else {
+        return Err("压缩记录缺少可核验的首行或原生索引");
     }
     row["nativeId"] = json!(id.to_string());
     Ok(row)
@@ -129,6 +150,7 @@ fn history(source: &str, root: &Path) -> PResult<(Vec<Value>, Vec<Value>, usize)
     } else {
         Default::default()
     };
+    let mut uncertain_ids = HashSet::new();
     let mut branches = std::collections::HashMap::new();
     let mut projects = std::collections::HashMap::new();
     let mut dirs = vec![root.to_owned()];
@@ -196,6 +218,14 @@ fn history(source: &str, root: &Path) -> PResult<(Vec<Value>, Vec<Value>, usize)
             let mut row = match metadata_row(&path, stem, source, compressed, &mut index) {
                 Ok(row) => row,
                 Err(reason) => {
+                    // Discarded siblings are still evidence against automatic
+                    // attribution. Scope this veto to this provider/profile.
+                    if let Some(uuid) = stem
+                        .get(stem.len().saturating_sub(36)..)
+                        .and_then(|s| Uuid::parse_str(s).ok())
+                    {
+                        uncertain_ids.insert(uuid.to_string());
+                    }
                     unverified.push(
                         json!({"source":source,"path":path,"bytes":meta.len(),"reason":reason}),
                     );
@@ -287,7 +317,11 @@ fn history(source: &str, root: &Path) -> PResult<(Vec<Value>, Vec<Value>, usize)
             row["allocatedBytes"] = json!(0);
         }
         if let Some(primary) = grouped.get_mut(&key) {
+            if row["projectConflict"] == true {
+                primary["projectConflict"] = json!(true);
+            }
             if primary["projectPath"] != row["projectPath"] {
+                primary["projectConflict"] = json!(true);
                 unverified.push(json!({"source":source,"path":row["path"],"bytes":row["bytes"],"reason":"同一 ID 的多份记录项目归属冲突"}));
                 primary["projectPath"] = Value::Null;
                 primary["projectKey"] = Value::Null;
@@ -318,6 +352,27 @@ fn history(source: &str, root: &Path) -> PResult<(Vec<Value>, Vec<Value>, usize)
             row["recordPaths"] = json!([row["path"]]);
             row["duplicateCount"] = json!(0);
             grouped.insert(key, row);
+        }
+    }
+    for row in grouped.values_mut() {
+        if row["nativeId"]
+            .as_str()
+            .is_some_and(|id| uncertain_ids.contains(id))
+            || row["projectConflict"] == true
+        {
+            row["projectConflict"] = json!(true);
+            row["evidence"] = json!("同一会话存在冲突或未核实的记录，保留历史，未自动归属");
+            for key in [
+                "projectPath",
+                "projectKey",
+                "cwd",
+                "projectName",
+                "projectId",
+                "git",
+                "branch",
+            ] {
+                row[key] = Value::Null;
+            }
         }
     }
     Ok((grouped.into_values().collect(), unverified, skipped))
@@ -535,6 +590,136 @@ mod tests {
     }
 
     #[test]
+    fn codex_alias_conflict_blocks_project_in_both_directions() {
+        let base = std::env::temp_dir().join(id());
+        let root = base.join("sessions");
+        fs::create_dir_all(&root).unwrap();
+        let native = id();
+        let plain = root.join(format!("rollout-{native}.jsonl"));
+        let compressed = plain.with_extension("jsonl.zst");
+        let header = |cwd: &Path| {
+            json!({"type":"session_meta","payload":{"id":native,"cwd":cwd}}).to_string()
+        };
+        fs::write(&plain, header(&base)).unwrap();
+        let db = Connection::open(base.join("state_5.sqlite")).unwrap();
+        db.execute_batch("CREATE TABLE threads(id TEXT,rollout_path TEXT,cwd TEXT)")
+            .unwrap();
+        db.execute(
+            "INSERT INTO threads VALUES(?,?,?)",
+            params![native, compressed.to_str(), root.to_str()],
+        )
+        .unwrap();
+        let (rows, pending, _) = history("Codex", &root).unwrap();
+        assert!(rows.is_empty() && !pending.is_empty());
+        db.execute(
+            "UPDATE threads SET rollout_path=?, cwd=?",
+            params![plain.to_str(), base.to_str()],
+        )
+        .unwrap();
+        fs::write(
+            &compressed,
+            zstd::encode_all(header(&root).as_bytes(), 1).unwrap(),
+        )
+        .unwrap();
+        let (rows, pending, _) = history("Codex", &root).unwrap();
+        assert_eq!((rows.len(), pending.len()), (1, 1));
+        assert!(rows[0]["projectKey"].is_null() && rows[0]["cwd"].is_null());
+        assert_eq!(rows[0]["projectConflict"], true);
+        fs::write(
+            &compressed,
+            zstd::encode_all(header(&base).as_bytes(), 1).unwrap(),
+        )
+        .unwrap();
+        let (rows, pending, _) = history("Codex", &root).unwrap();
+        assert!(pending.is_empty() && rows.len() == 1 && rows[0]["projectKey"].is_string());
+        drop(db);
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn compressed_session_header_can_supply_its_own_project_without_an_index() {
+        let base = std::env::temp_dir().join(id());
+        let root = base.join("sessions");
+        let project = base.join("project");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir(&project).unwrap();
+        let native = id();
+        let path = root.join(format!("rollout-session-{native}.jsonl.zst"));
+        let meta = json!({"type":"session_meta","payload":{"id":native,"cwd":project,
+            "git":{"branch":"dev"},"instructions":"never-save-this"}});
+        let text = format!("{meta}\nnever-save-this\n");
+        let frame = zstd::encode_all(text.as_bytes(), 1).unwrap();
+        fs::write(&path, &frame).unwrap();
+        let (rows, pending, skipped) = history("Codex", &root).unwrap();
+        assert_eq!((rows.len(), pending.len(), skipped), (1, 0, 0));
+        assert_eq!(rows[0]["nativeId"], native);
+        assert_eq!(rows[0]["branch"], "dev");
+        assert_eq!(rows[0]["projectPath"], json!(project));
+        assert_eq!(rows[0]["cwdFromHeader"], true);
+        assert_eq!(rows[0]["bytes"], frame.len());
+        assert_eq!(rows[0]["storage"], "jsonl.zst");
+        assert!(!json!(rows).to_string().contains("never-save-this"));
+        assert_eq!(fs::read(&path).unwrap(), frame);
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        let db = Connection::open(base.join("state_5.sqlite")).unwrap();
+        db.execute_batch("CREATE TABLE threads(id TEXT,rollout_path TEXT,cwd TEXT)")
+            .unwrap();
+        db.execute(
+            "INSERT INTO threads VALUES(?,?,?)",
+            params![native, path.with_extension("").to_str(), project.to_str()],
+        )
+        .unwrap();
+        assert_eq!(history("Codex", &root).unwrap().0[0]["cwdFromHeader"], true);
+        db.execute("UPDATE threads SET cwd=?", [base.to_str()])
+            .unwrap();
+        let (rows, pending, _) = history("Codex", &root).unwrap();
+        assert!(rows.is_empty());
+        assert_eq!(pending[0]["reason"], "记录与索引工作目录冲突");
+        db.execute("UPDATE threads SET id=?", [id()]).unwrap();
+        let (rows, pending, _) = history("Codex", &root).unwrap();
+        assert!(rows.is_empty());
+        assert_eq!(pending[0]["reason"], "索引与文件身份冲突");
+        db.execute(
+            "INSERT INTO threads VALUES(?,?,?)",
+            params![native, path.to_str(), project.to_str()],
+        )
+        .unwrap();
+        let (rows, pending, _) = history("Codex", &root).unwrap();
+        assert!(rows.is_empty());
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0]["reason"], "普通记录与压缩记录的索引身份冲突");
+        drop(db);
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn broken_conflicting_and_oversized_compressed_metadata_never_authorize_projects() {
+        let base = std::env::temp_dir().join(id());
+        let root = base.join("sessions");
+        fs::create_dir_all(&root).unwrap();
+        let native = id();
+        let path = root.join(format!("rollout-session-{native}.jsonl.zst"));
+        let header = |key: &str, size: usize| {
+            let value = json!({"type":"session_meta","payload":{"id":key,"cwd":base,"extra":"x".repeat(size)}});
+            zstd::encode_all(value.to_string().as_bytes(), 1).unwrap()
+        };
+        let mut truncated = header(&native, 0);
+        truncated.pop();
+        for frame in [
+            truncated,
+            header(&id(), 0),
+            header(&native, 512 * 1024),
+            vec![0x28, 0xb5, 0x2f, 0xfd],
+        ] {
+            fs::write(&path, frame).unwrap();
+            let (rows, pending, _) = history("Codex", &root).unwrap();
+            assert!(rows.is_empty());
+            assert_eq!(pending.len(), 1);
+        }
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
     fn indexed_compressed_identity_is_discovery_only() {
         let base = std::env::temp_dir().join(id());
         let root = base.join("sessions");
@@ -556,6 +741,7 @@ mod tests {
         assert!(unverified.is_empty());
         assert_eq!(rows[0]["storage"], "jsonl.zst");
         assert_eq!(rows[0]["nativeId"], native);
+        assert_eq!(rows[0]["cwdFromHeader"], false);
         assert!(rows[0]["evidence"].as_str().unwrap().contains("未核验内容"));
         assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
         fs::write(

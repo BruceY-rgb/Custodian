@@ -1,4 +1,4 @@
-//! Foundation Trash and descriptor-relative, no-clobber file operations for fixtures and project releases.
+//! Foundation Trash and descriptor-relative, no-clobber file operations for fixtures and project artifacts.
 use custodian_engine::{FileIdentity, PResult, Platform, PurgeResult, RecycleResult};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -136,20 +136,34 @@ pub(super) fn recycle(
     recycle_selected(platform, root, path, expected, parent, name)
 }
 
-fn release(root: &Path, path: &Path) -> PResult<(File, CString)> {
-    if root.parent().is_none()
-        || root.canonicalize().map_err(err)? != root
-        || path.parent() != Some(root.join("release").as_path())
-        || path.extension() != Some(OsStr::new("dmg"))
-    {
-        return Err("发布包超出限定目录".into());
+fn artifact(root: &Path, path: &Path) -> PResult<(File, CString)> {
+    if root.parent().is_none() || root.canonicalize().map_err(err)? != root {
+        return Err("项目目录已变化".into());
     }
-    let parent = open_at(
-        &directory(root)?,
-        c"release",
-        libc::O_DIRECTORY | libc::O_RDONLY,
-    )?;
-    Ok((parent, c(path.file_name().ok_or("缺少文件名")?)?))
+    let relative = path.strip_prefix(root).map_err(err)?;
+    let parent = relative.parent().ok_or("缺少项目目录")?;
+    let filename = relative.file_name().ok_or("缺少文件名")?;
+    let cache = matches!(
+        filename.to_str(),
+        Some(
+            "tsconfig.tsbuildinfo"
+                | "tsconfig.app.tsbuildinfo"
+                | "tsconfig.node.tsbuildinfo"
+                | "tsconfig.build.tsbuildinfo"
+                | "tsconfig.web.tsbuildinfo"
+                | "tsconfig.test.tsbuildinfo"
+        )
+    );
+    match parent.to_str() {
+        Some("release") if relative.extension() == Some(OsStr::new("dmg")) => (),
+        Some("" | "node_modules/.tmp") if cache => (),
+        _ => return Err("文件超出限定目录".into()),
+    }
+    let mut dir = directory(root)?;
+    for part in parent.iter() {
+        dir = open_at(&dir, &c(part)?, libc::O_DIRECTORY | libc::O_RDONLY)?;
+    }
+    Ok((dir, c(filename)?))
 }
 
 pub(super) fn recycle_release(
@@ -160,7 +174,7 @@ pub(super) fn recycle_release(
     root_key: &str,
     parent_key: &str,
 ) -> PResult<RecycleResult> {
-    let (parent, name) = release(root, path)?;
+    let (parent, name) = artifact(root, path)?;
     if platform.directory_key(root)? != root_key || key(&parent)? != parent_key {
         return Err("项目或输出目录已变化".into());
     }
@@ -269,7 +283,7 @@ pub(super) fn restore_release(
     expected: &FileIdentity,
     token: &str,
 ) -> PResult<()> {
-    let (parent, name) = release(root, path)?;
+    let (parent, name) = artifact(root, path)?;
     restore_selected(platform, root, path, expected, token, parent, name)
 }
 fn restore_selected(

@@ -341,3 +341,84 @@
     display: none;
   }
 }
+.rec-line .rec-type {
+  color: var(--ink-1);
+  margin: 4px 0;
+}
+.rec-type strong {
+  margin-right: 8px;
+  font-size: 13px;
+}
+.rec-disclosures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 20px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  margin-top: 12px;
+}
+.rec-disclosures summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.rec-disclosures details[open] {
+  flex-basis: 100%;
+}
+.rec-records {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  gap: 6px;
+  margin-top: 10px;
+  max-height: 38vh;
+  overflow: auto;
+}
+.rec-records > div {
+  padding: 10px 14px;
+  background: var(--surface-glass);
+  border-radius: var(--r-xs);
+}
+.rec-categories {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 12px 0;
+}
+.rec-categories label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  background: var(--surface-glass);
+  border-radius: 12px;
+  padding: 10px;
+}
+.rec-categories input {
+  accent-color: var(--black);
+  width: 16px;
+  height: 16px;
+}
+.rec-dialog .pc-alert button {
+  margin-left: 8px;
+}
+.rec-dialog .pc-row small {
+  font-size: 11px;
+}
+.pc-result .pc-actions {
+  flex-wrap: wrap;
+}
+.rec-folder {
+  align-self: flex-start;
+  margin-bottom: 12px;
+}
+.pc-path button {
+  white-space: nowrap;
+}
+@media (max-width: 760px) {
+  .pc-path {
+    flex-wrap: wrap;
+  }
+  .pc-path input {
+    flex-basis: 75%;
+  }
+}

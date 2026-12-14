@@ -33,10 +33,17 @@ mod mac {
         readings: Vec<ProcessReading>,
     }
     extern "C" {
+        fn custodian_mac_listeners(
+            pid: i32,
+            seconds: u64,
+            micros: u64,
+            ports: *mut u16,
+            capacity: i32,
+        ) -> i32;
         fn custodian_mac_processes(
             ctx: *mut c_void,
             file: extern "C" fn(*mut c_void, u64, u64),
-            process: extern "C" fn(*mut c_void, i32, u64, *const c_char, *const c_char),
+            process: extern "C" fn(*mut c_void, i32, u64, *const c_char, *const c_char, u64, u64),
         ) -> i32;
     }
     extern "C" fn file(ctx: *mut c_void, device: u64, inode: u64) {
@@ -52,6 +59,8 @@ mod mac {
         rss_bytes: u64,
         exe: *const c_char,
         cwd: *const c_char,
+        seconds: u64,
+        micros: u64,
     ) {
         let c = unsafe { &mut *ctx.cast::<Collector>() };
         let files = std::mem::take(&mut c.pending)
@@ -72,8 +81,24 @@ mod mac {
                 pid: pid as u32,
                 rss_bytes,
                 files,
-                project,
+                project: project.clone(),
                 agent,
+                listening_ports: project.as_ref().and_then(|_| {
+                    let mut ports = [0u16; 32];
+                    let count = unsafe {
+                        custodian_mac_listeners(
+                            pid,
+                            seconds,
+                            micros,
+                            ports.as_mut_ptr(),
+                            ports.len() as i32,
+                        )
+                    };
+                    let mut found = ports.get(..usize::try_from(count).ok()?)?.to_vec();
+                    found.sort_unstable();
+                    found.dedup();
+                    Some(found)
+                }),
                 name: executable
                     .file_name()
                     .unwrap_or_default()
@@ -200,6 +225,7 @@ pub fn sample(_: &[Value], scope: &[String]) -> PResult<Vec<ProcessReading>> {
                 files: vec![],
                 project: None,
                 agent: Some(source),
+                listening_ports: None,
             });
         }
     }

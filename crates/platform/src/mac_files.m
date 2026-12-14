@@ -50,3 +50,23 @@ int custodian_mac_reveal(const char *path) {
         return 0;
     }
 }
+
+#import <AppKit/NSOpenPanel.h>
+
+int custodian_choose_project(char *result, size_t capacity) {
+    @autoreleasepool {
+        if (![NSThread isMainThread]) return -1;
+        NSOpenPanel *panel = [NSOpenPanel openPanel];
+        panel.canChooseDirectories = YES;
+        panel.canChooseFiles = NO;
+        panel.canCreateDirectories = NO;
+        panel.allowsMultipleSelection = NO;
+        panel.resolvesAliases = NO;
+        panel.prompt = @"选择项目";
+        panel.message = @"选择一个项目文件夹。返回后点击「只读扫描」检查文件。";
+        if ([panel runModal] != NSModalResponseOK) return 0;
+        NSURL *folder = panel.URL;
+        if (!folder.isFileURL || ![folder getFileSystemRepresentation:result maxLength:capacity]) return -1;
+        return 1;
+    }
+}

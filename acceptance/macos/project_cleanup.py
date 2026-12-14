@@ -2,6 +2,8 @@
 import hashlib
 import json
 import os
+import select
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -14,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = Path(__file__).resolve().parents[2]
 DIST = ROOT / 'dist'
+MIXED = ("mixed", "category", "cache-changed")
 
 
 def check(ok, reason):
@@ -25,7 +28,78 @@ def digest(p):
     return hashlib.sha256(p.read_bytes()).digest()
 
 
-def fixture(base, recommend):
+def start_listener(directory, env, listeners):
+    # The child owns its ephemeral socket. Closing our pipe also ends it if
+    # the driver exits unexpectedly.
+    code = """
+import socket, sys
+with socket.socket() as sock:
+    sock.bind(('127.0.0.1', 0))
+    sock.listen()
+    print(sock.getsockname()[1], flush=True)
+    sys.stdin.read()
+"""
+    child = subprocess.Popen([sys.executable, "-IB", "-c", code], cwd=directory, env=env,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    listeners.append(child)
+    check(select.select([child.stdout], [], [], 5)[0], "fixture listener timed out")
+    port = child.stdout.readline().strip()
+    check(port.isdigit(), "fixture listener could not bind loopback")
+    return int(port)
+
+
+def verify_listeners(listeners, ports):
+    for child, port in zip(listeners, ports):
+        check(child.poll() is None, "fixture listener exited")
+        probe = subprocess.run(["/usr/sbin/lsof", "-nP", "-a", "-p", str(child.pid),
+                                "-iTCP:" + str(port), "-sTCP:LISTEN", "-Fpn"],
+                               capture_output=True, text=True, timeout=5)
+        fields = [line for line in probe.stdout.splitlines() if line.startswith(("p", "n"))]
+        check(probe.returncode == 0 and not probe.stderr and
+              fields == ["p" + str(child.pid), "n127.0.0.1:" + str(port)],
+              "fixture listener identity or endpoint changed")
+
+
+def build_cache(root, env, number):
+    config = dict(compilerOptions=dict(incremental=True, noEmit=True), files=["index.ts"])
+    (root / "tsconfig.json").write_text(json.dumps(config))
+    (root / "index.ts").write_text(f"export const sample = {number};\n")
+    node = shutil.which("node")
+    check(node, "Node.js is required to build the TypeScript fixture")
+    subprocess.run([node, ROOT / "node_modules/.bin/tsc", "-p", "tsconfig.json"],
+                   cwd=root, env=env, check=True, timeout=30)
+    cache = root / "tsconfig.tsbuildinfo"
+    check(cache.is_file() and cache.stat().st_size, "compiler did not emit the cache")
+    protected = [root / "tsconfig.json", root / "index.ts"]
+    if number == 1:
+        # Only the registration exists. No checkout outside the selected
+        # project is created or authorized by this test.
+        registration = root / ".git/worktrees/example"
+        registration.mkdir(parents=True)
+        (registration / "HEAD").write_text("ref: refs/heads/worktree-placeholder\n")
+        (registration / "commondir").write_text("../..\n")
+        (registration / "gitdir").write_text(str(root.parent / "worktree-placeholder/.git") + "\n")
+        protected.extend(registration.iterdir())
+        (root / "tsconfig.notes.json").write_text(json.dumps(config))
+        (root / "tsconfig.notes.tsbuildinfo").write_text("Handwritten notes, not a cache")
+        protected.extend([root / "tsconfig.notes.json", root / "tsconfig.notes.tsbuildinfo"])
+    for folder in ("dist", "node_modules"):
+        (root / folder).mkdir()
+        file = root / folder / "keep.txt"
+        file.write_text("Reusable by a different session")
+        protected.append(file)
+    return cache, protected
+
+
+def disk_image(base, output):
+    # Convert synthetic raw bytes without attaching or mounting a volume.
+    source = base / "fixture.img"
+    source.write_bytes(os.urandom(128*1024))
+    subprocess.run(["/usr/bin/hdiutil","convert",source,"-format","UDZO","-o",output],
+                   check=True,timeout=15,capture_output=True)
+
+
+def fixture(base, recommend, mixed=False):
     project = base / "Example"
     env = dict(HOME=str(base), PATH="/usr/bin:/bin:/usr/sbin:/sbin",
                DEVELOPER_DIR=os.environ.get("DEVELOPER_DIR", "/Library/Developer/CommandLineTools"),
@@ -34,27 +108,34 @@ def fixture(base, recommend):
     projects = [project, base / "second" / "Example"] if recommend else [project]
     retained = []
     eligible = {}
-    for root in projects:
+    for number, root in enumerate(projects, 1):
         root.mkdir(parents=True)
         subprocess.run(["git", "init", "-q"], env=env, cwd=root, check=True)
-        (root / ".gitignore").write_text("release/\n")
+        (root / ".gitignore").write_text("release/\n" + ("*.tsbuildinfo\ndist/\nnode_modules/\n" if mixed else ""))
         (root / "package.json").write_text(json.dumps(dict(name="lab", version="2.0.0",
             build=dict(directories=dict(output="release")))))
         (root / "notes.md").write_text("Retain")
         output = root / "release"
         output.mkdir()
         current = output / "lab-2.0.0.dmg"
-        current.write_bytes(os.urandom(16384))
+        disk_image(base,current)
         retained.extend([current, root / "notes.md", root / "package.json", root / ".gitignore"])
         if recommend:
-            unknown = output / "unverified-1.0.0.dmg"
+            unknown = output / "lab-0.1.0.dmg"
             unknown.write_bytes(os.urandom(16384))
             retained.append(unknown)
         versions = ["1.0.0", "0.9.0"] if recommend and root == project else ["1.0.0"]
         for version in versions:
             target = output / f"lab-{version}.dmg"
-            target.write_bytes(os.urandom(32768))
+            disk_image(base,target)
             eligible[target] = digest(target)
+        if mixed:
+            cache, protected = build_cache(root, env, number)
+            retained.extend(protected)
+            if root == project:
+                eligible[cache] = digest(cache)
+            else:
+                retained.append(cache)
     release = project / "release"
     old = release / "lab-1.0.0.dmg"
     codex = base / "codex/sessions"
@@ -65,8 +146,14 @@ def fixture(base, recommend):
     # artifact name across roots must neither collapse nor duplicate targets.
     for root in (projects if recommend else [project, project]):
         key = str(uuid.uuid4())
-        (codex / f"rollout-2026-12-01T01-00-00-{key}.jsonl").write_text(json.dumps(
-            dict(type="session_meta", payload=dict(id=key, cwd=str(root), name="Lab")))+"\n")
+        record = codex / f"rollout-2026-12-01T01-00-00-{key}.jsonl"
+        header = (json.dumps(dict(type="session_meta", payload=dict(id=key, cwd=str(root), name="Lab")))+"\n").encode()
+        if mixed and root != project:
+            # One raw block inside a standard single-segment Zstandard frame.
+            zst = bytes.fromhex("28b52ffd a0") + len(header).to_bytes(4, "little")
+            record.with_suffix(".jsonl.zst").write_bytes(zst + (len(header)*8+1).to_bytes(3,"little") + header)
+            continue
+        record.write_bytes(header)
         (claude / f"{key}.jsonl").write_text(json.dumps(
             dict(type="custom-title", sessionId=key, cwd=str(root), customTitle="Lab"))+"\n")
     controls = {p: digest(p) for p in [*retained, *codex.iterdir(), *claude.iterdir()]}
@@ -75,7 +162,7 @@ def fixture(base, recommend):
 
 
 def exercise(work):
-    recommend = "--recommend" in sys.argv
+    recommend = "--recommend" in sys.argv or "--mixed" in sys.argv
     result = []
     mode = "move"
     nonce = uuid.uuid4().hex
@@ -92,7 +179,7 @@ def exercise(work):
                 kind = "text/html"
             elif self.path == "/case.js":
                 config = dict(mode=mode, root=str(project), nonce=nonce, run=env["CUSTODIAN_RUN_ID"],
-                              targets=[str(p) for p in eligible])
+                              targets=[str(p) for p in eligible], ports=ports)
                 content = ("const qa="+json.dumps(config)+";\n").encode()+driver
                 kind = "application/javascript"
             elif self.path in ("/agents/codex.png", "/agents/claude.svg"):
@@ -113,20 +200,23 @@ def exercise(work):
             if self.path != "/"+nonce:
                 return self.send_error(404)
             body = self.rfile.read(min(int(self.headers["Content-Length"]), 256)).decode()
-            if mode=="changed" and body=="stage-change":
-                old.chmod(0o400)
+            if mode in ("changed", "cache-changed") and body=="stage-change":
+                target = project / "tsconfig.tsbuildinfo" if mode == "cache-changed" else old
+                target.chmod(0o400)
                 checked.append(body)
             if recommend and body in ("stage-cancelled", "stage-before", "stage-executed"):
                 try:
+                    verify_listeners(listeners, ports)
                     check(all(digest(p) == h for p, h in controls.items()), "control changed")
                     for p, sha in eligible.items():
-                        excluded = mode == "exclude" and p.name == "lab-0.9.0.dmg"
+                        excluded = ((mode == "exclude" and p.name == "lab-0.9.0.dmg") or
+                                    (mode == "category" and p.suffix == ".dmg"))
                         if body == "stage-executed" and not excluded:
                             check(not os.path.lexists(p), "selected path still present")
                         else:
                             check(digest(p) == sha, "unexpected move or change")
-                except (RuntimeError, OSError):
-                    result.append("unexpected file state " + body)
+                except (RuntimeError, OSError, subprocess.TimeoutExpired):
+                    result.append("unexpected file or listener state " + body)
                     return self.send_error(409)
                 checked.append(body)
             if body == "moved":
@@ -147,10 +237,14 @@ def exercise(work):
         binary = Path(build_env.get("CARGO_TARGET_DIR",ROOT/"src-tauri/target"))/"release/custodian"
         stages=[("move","moved"),("conflict","blocked"),("restore","restored")]
         if recommend:
-            stages = [("recommend", "recovered"), ("exclude", "recovered")]
+            stages = [("mixed", "recovered"), ("category", "recovered")]
+            if "--mixed" not in sys.argv:
+                stages = [("recommend", "recovered"), ("exclude", "recovered")] + stages
             if "--repeat" in sys.argv:
                 stages *= 5
-            stages.append(("changed", "invalidated"))
+            if "--mixed" not in sys.argv:
+                stages.append(("changed", "invalidated"))
+            stages.append(("cache-changed", "invalidated"))
         if "--cancel" in sys.argv:
             stages.append(("cancel","cancelled"))
         if "--watch" in sys.argv:
@@ -162,28 +256,38 @@ def exercise(work):
             checked = []
             # A restored item can receive a delayed metadata update. Separate
             # happy paths from the explicit stale-file regression below.
-            if index == 0 or mode in ("recommend", "exclude", "changed"):
+            if index == 0 or mode in ("recommend", "exclude", "changed", *MIXED):
                 base = work / str(index)
-                env, project, release, old, eligible, controls, original = fixture(base, recommend)
+                env, project, release, old, eligible, controls, original = fixture(base, recommend, mode in MIXED)
             if mode=="conflict":
                 old.write_bytes(b"new file")
             if mode=="cancel":
                 with (release/"lab-0.2.0.dmg").open("xb") as large:
-                    large.truncate(256*1024*1024)
-            start=time.monotonic()
-            proc=subprocess.Popen([binary],cwd=base,env=env)
+                    large.seek(256*1024*1024 - 512)
+                    large.write(old.read_bytes()[-512:])
+            # Keep a genuine second compiler cache open for the whole scan,
+            # confirmation and restore. It must never be actionable.
+            held = (base / "second/Example/tsconfig.tsbuildinfo").open("rb") if mode in MIXED else None
+            proc = None
+            listeners, ports = [], []
             try:
+                if mode in MIXED:
+                    ports = [start_listener(cwd, env, listeners) for cwd in (project, base)]
+                    verify_listeners(listeners, ports)
+                start=time.monotonic()
+                proc=subprocess.Popen([binary],cwd=base,env=env)
                 while not result and proc.poll() is None and time.monotonic()-start<50:
                     time.sleep(.05)
                 if result!=[expected]:
                     print('target',old.exists(),'original',old.exists() and digest(old)==original)
                 check(result==[expected], f"{mode} result {result}, exit {proc.poll()}")
+                verify_listeners(listeners, ports)
                 check(all(digest(p)==h for p,h in controls.items()),"control changed")
-                if mode in ("recommend", "exclude"):
+                if mode in ("recommend", "exclude", "mixed", "category"):
                     checkpoints = ["stage-cancelled"] if mode == "exclude" else []
                     check(checked == checkpoints + ["stage-before", "stage-executed"], "missing checks")
                     check(all(digest(p) == h for p, h in eligible.items()), "restored digest mismatch")
-                if mode=="changed":
+                if mode in ("changed", "cache-changed"):
                     check(checked == ["stage-change"],"metadata probe missing")
                     check(all(digest(p)==h for p,h in eligible.items()),"stale selection moved")
                 if mode=="conflict":
@@ -242,7 +346,18 @@ def exercise(work):
                         "cpu% final",readings[-1][1],flush=True)
                 print("PASS",mode,"elapsed",round(time.monotonic()-start,2),"controls",len(controls),flush=True)
             finally:
-                if proc.poll() is None:
+                if held:
+                    held.close()
+                for child in listeners:
+                    child.stdin.close()
+                    child.stdout.close()
+                for child in listeners:
+                    try:
+                        child.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        child.terminate()
+                        child.wait(timeout=5)
+                if proc is not None and proc.poll() is None:
                     proc.terminate()
                     proc.wait(timeout=15)
         server.shutdown()

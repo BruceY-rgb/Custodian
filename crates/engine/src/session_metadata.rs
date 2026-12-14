@@ -70,6 +70,63 @@ pub(super) fn project_root(cwd: &str) -> PathBuf {
     dir.to_owned()
 }
 
+/// Only decode the first Codex metadata line. Never materialize a transcript
+/// or infer anything about the rest of a frame from a valid prefix.
+pub(super) fn compressed_header(path: &Path) -> Result<Option<Value>, &'static str> {
+    const INVALID: &str = "压缩记录头部不可读或格式无效";
+    const MAX_LINE: u64 = 512 * 1024;
+    let file = fs::File::open(path).map_err(|_| INVALID)?;
+    let mut input = BufReader::new(file.take(1024 * 1024));
+    if !input
+        .fill_buf()
+        .map_err(|_| INVALID)?
+        .starts_with(&[0x28, 0xb5, 0x2f, 0xfd])
+    {
+        return Err(INVALID);
+    }
+    let mut decoder = zstd::Decoder::with_buffer(input)
+        .map_err(|_| INVALID)?
+        .single_frame();
+    decoder.window_log_max(23).map_err(|_| INVALID)?; // 8 MiB
+    let mut line = Vec::new();
+    BufReader::new(decoder.take(MAX_LINE + 1))
+        .read_until(b'\n', &mut line)
+        .map_err(|_| INVALID)?;
+    if line.len() as u64 > MAX_LINE {
+        return Err("压缩记录头部超出读取上限");
+    }
+    if line.is_empty() {
+        return Ok(None);
+    }
+    #[derive(Deserialize)]
+    struct Envelope {
+        r#type: String,
+        payload: Metadata,
+    }
+    #[derive(Deserialize)]
+    struct Metadata {
+        id: String,
+        cwd: Option<String>,
+        name: Option<String>,
+        git: Option<Git>,
+    }
+    #[derive(Deserialize)]
+    struct Git {
+        branch: Option<String>,
+    }
+    let record: Envelope = serde_json::from_slice(&line).map_err(|_| INVALID)?;
+    if record.r#type != "session_meta" {
+        return Err(INVALID);
+    }
+    let meta = record.payload;
+    Ok(Some(json!({
+        "nativeId": meta.id,
+        "cwd": meta.cwd,
+        "name": meta.name.as_deref().and_then(short_title),
+        "branch": meta.git.and_then(|git| git.branch)
+    })))
+}
+
 pub(super) fn read_header(path: &Path, source: &str) -> Value {
     let mut data = json!({});
     let Ok(file) = fs::File::open(path) else {

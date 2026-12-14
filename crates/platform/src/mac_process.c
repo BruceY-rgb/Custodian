@@ -6,9 +6,10 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <errno.h>
+#include <arpa/inet.h>
 
 typedef void (*file_callback)(void *, uint64_t, uint64_t);
-typedef void (*process_callback)(void *, int, uint64_t, const char *, const char *);
+typedef void (*process_callback)(void *, int, uint64_t, const char *, const char *, uint64_t, uint64_t);
 
 // Report only file identities. No arguments, environment or open-file names leave libproc.
 static void visit_files(int pid, void *ctx, file_callback file) {
@@ -53,12 +54,44 @@ int custodian_mac_processes(void *ctx, file_callback file, process_callback proc
         if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &end, sizeof(end)) == sizeof(end)
             && end.pbi_start_tvsec == task.pbsd.pbi_start_tvsec
             && end.pbi_start_tvusec == task.pbsd.pbi_start_tvusec) {
-            process(ctx, pid, task.ptinfo.pti_resident_size, exe[0] ? exe : task.pbsd.pbi_comm, cwd);
+            process(ctx, pid, task.ptinfo.pti_resident_size, exe[0] ? exe : task.pbsd.pbi_comm, cwd, end.pbi_start_tvsec, end.pbi_start_tvusec);
             ++observed;
         } else {
-            process(ctx, 0, 0, "", ""); // Discard file observations for an expired identity.
+            process(ctx, 0, 0, "", "", 0, 0); // Discard file observations for an expired identity.
         }
     }
     free(pids);
     return size > 0 && observed > 0 ? observed : -1;
+}
+
+// Only inspect a process matched to a project. Discard the sample on PID
+// reuse, restricted socket access or truncation. Never collect peer addresses.
+int custodian_mac_listeners(int pid, uint64_t seconds, uint64_t micros,
+                            uint16_t *ports, int capacity) {
+    int n = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, NULL, 0);
+    if (n <= 0 || n > 1024 * 1024) return -1;
+    int cap = n + 32 * sizeof(struct proc_fdinfo);
+    struct proc_fdinfo *fds = malloc(cap);
+    if (!fds) return -1;
+    n = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, fds, cap);
+    int count = n > 0 && n < cap ? 0 : -1;
+    for (int i = 0; count >= 0 && i < n / (int)sizeof(*fds); i++) {
+        if (fds[i].proc_fdtype != PROX_FDTYPE_SOCKET) continue;
+        struct socket_fdinfo info;
+        if (proc_pidfdinfo(pid, fds[i].proc_fd, PROC_PIDFDSOCKETINFO, &info, sizeof(info)) != sizeof(info)) {
+            count = -1;
+            break;
+        }
+        if (info.psi.soi_kind != SOCKINFO_TCP) continue;
+        struct tcp_sockinfo *tcp = &info.psi.soi_proto.pri_tcp;
+        if (tcp->tcpsi_state != TSI_S_LISTEN) continue;
+        if (count == capacity) { count = -1; break; }
+        ports[count++] = ntohs((uint16_t)tcp->tcpsi_ini.insi_lport);
+    }
+    free(fds);
+    struct proc_bsdinfo end;
+    if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &end, sizeof(end)) != sizeof(end)
+        || end.pbi_uid != getuid() || end.pbi_start_tvsec != seconds || end.pbi_start_tvusec != micros)
+        return -1;
+    return count;
 }

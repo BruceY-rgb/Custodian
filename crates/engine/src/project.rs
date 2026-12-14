@@ -1,5 +1,7 @@
 //! Project previews live only for this connection. A durable intent precedes every system call.
 use super::*;
+#[cfg(unix)]
+mod cache;
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 struct Target {
@@ -14,6 +16,9 @@ struct Target {
     // Only live previews can authorize a move. Old receipts remain readable for recovery.
     #[serde(skip)]
     guard: Option<ReleaseGuard>,
+    #[cfg(unix)]
+    #[serde(skip)]
+    cache_guard: Option<cache::Guard>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -91,7 +96,7 @@ mod inventory {
         Ok(root.symlink_metadata().map_err(err)?.dev())
     }
 
-    fn version(s: &str) -> Option<[u64; 3]> {
+    pub(super) fn version(s: &str) -> Option<[u64; 3]> {
         let mut bits = s.split('.');
         let mut v = [0; 3];
         for n in &mut v {
@@ -104,7 +109,7 @@ mod inventory {
         bits.next().is_none().then_some(v)
     }
 
-    fn ensure_closed(path: &Path) -> PResult<()> {
+    pub(super) fn ensure_closed(path: &Path) -> PResult<()> {
         let result = Command::new("/usr/sbin/lsof")
             .args(["-n", "-P", "-F", "p", "--"])
             .arg(path)
@@ -113,6 +118,67 @@ mod inventory {
         if result.status.code() != Some(1) || !result.stdout.is_empty() || !result.stderr.is_empty()
         {
             return Err("文件正在使用或无法核实占用".into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn require_ignored(root: &Path, relative: &str) -> PResult<()> {
+        let clt_git = Path::new("/Library/Developer/CommandLineTools/usr/bin/git");
+        let git = Command::new(if clt_git.is_file() {
+            clt_git
+        } else {
+            Path::new("/usr/bin/git")
+        })
+        .env_clear()
+        // Never discover an ancestor when .git is missing or incomplete.
+        .env("GIT_DIR", root.join(".git"))
+        .env("GIT_WORK_TREE", root)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_ALLOW_PROTOCOL", "")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
+        .arg(root)
+        .args(["check-ignore", "-q", "--", relative])
+        .output()
+        .map_err(err)?;
+        if !git.status.success() || !git.stderr.is_empty() {
+            return Err("只处理明确被 Git 忽略且未跟踪的文件".into());
+        }
+        Ok(())
+    }
+
+    // Only single-segment UDIF images. This checks structure without
+    // mounting the image, opening the embedded file system or trusting a suffix.
+    fn disk_image(path: &Path, expected: &fs::Metadata) -> PResult<()> {
+        use std::os::unix::fs::{FileExt, OpenOptionsExt};
+        let invalid = "文件不符合可识别的磁盘映像格式，保留原件";
+        let mut options = fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(target_os = "macos")]
+        options.custom_flags(0x20000000 | 0x4); // O_NOFOLLOW_ANY | O_NONBLOCK
+        let file = options.open(path).map_err(err)?;
+        let m = file.metadata().map_err(err)?;
+        if (m.dev(), m.ino(), m.len()) != (expected.dev(), expected.ino(), expected.len())
+            || !m.is_file()
+            || m.len() <= 512
+        {
+            return Err(invalid.into());
+        }
+        let mut footer = [0u8; 512];
+        let end = m.len() - 512;
+        file.read_exact_at(&mut footer, end).map_err(err)?;
+        let number = |i: usize| u64::from_be_bytes(footer[i..i + 8].try_into().unwrap());
+        if &footer[..12] != b"koly\0\0\0\x04\0\0\x02\0"
+            || number(56) != 0x0000000100000001
+            || number(32) == 0
+            || number(224) == 0
+            || number(24)
+                .checked_add(number(32))
+                .is_none_or(|n| n > number(216))
+            || number(216).checked_add(number(224)).is_none_or(|n| n > end)
+        {
+            return Err(invalid.into());
         }
         Ok(())
     }
@@ -168,6 +234,9 @@ mod inventory {
             return Err("该平台尚未验证回收".into());
         }
         let dev = root_check(root)?;
+        if relative.ends_with(".tsbuildinfo") {
+            return cache::candidate(platform, root, relative, check);
+        }
         let parent = root.join("release");
         let path = root.join(relative);
         if path.parent() != Some(parent.as_path())
@@ -225,28 +294,10 @@ mod inventory {
         if !target.is_file() || target.nlink() != 1 || target.len() == 0 {
             return Err("需要非空、独占的普通文件".into());
         }
-        let clt_git = Path::new("/Library/Developer/CommandLineTools/usr/bin/git");
-        let git = Command::new(if clt_git.is_file() {
-            clt_git
-        } else {
-            Path::new("/usr/bin/git")
-        })
-        .env_clear()
-        // Never discover an ancestor when .git is missing or incomplete.
-        .env("GIT_DIR", root.join(".git"))
-        .env("GIT_WORK_TREE", root)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_ALLOW_PROTOCOL", "")
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
-        .arg(root)
-        .args(["check-ignore", "-q", "--", relative])
-        .output()
-        .map_err(err)?;
-        if !git.status.success() || !git.stderr.is_empty() {
-            return Err("只处理明确被 Git 忽略且未跟踪的发布包".into());
-        }
+        disk_image(&path, &target)?;
+        disk_image(&newest, &newest.symlink_metadata().map_err(err)?)
+            .map_err(|_| "无法核实当前版本的磁盘映像，保留所有旧版本")?;
+        require_ignored(root, relative)?;
         let identity = identify_checked(platform, &path, check)?;
         let confirmed = path.symlink_metadata().map_err(err)?;
         if (target.ino(), target.ctime(), target.ctime_nsec())
@@ -271,17 +322,22 @@ mod inventory {
             allocated: target.blocks() * 512,
             change_time: (target.ctime(), target.ctime_nsec()),
             guard: Some(guard),
+            cache_guard: None,
         })
     }
 
     #[cfg(target_os = "macos")]
-    fn releases(
+    fn absent(path: &Path) -> bool {
+        matches!(path.symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
+    }
+    #[cfg(target_os = "macos")]
+    fn artifacts(
         platform: &dyn Platform,
         root: &Path,
         key: &str,
         local: &fs::Metadata,
         check: &dyn Fn() -> PResult<()>,
-    ) -> PResult<Vec<PathBuf>> {
+    ) -> PResult<(Vec<PathBuf>, bool)> {
         if root.starts_with("/Volumes")
             || root_check(root)? != local.dev()
             || platform.directory_key(root)? != key
@@ -304,28 +360,44 @@ mod inventory {
         }
         local_dir(&git.join("objects"))?;
         local_dir(&git.join("refs"))?;
-        let release = root.join("release");
-        if matches!(release.symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound) {
-            return Ok(vec![]);
-        }
-        local_dir(&release)?;
+        let mut partial = false;
         let mut paths = vec![];
-        for (index, entry) in fs::read_dir(&release).map_err(err)?.enumerate() {
-            check()?;
-            if index >= 4096 {
-                return Err("发布目录条目过多".into());
+        for (dir, ext) in [
+            (root.to_owned(), "tsbuildinfo"),
+            (root.join("release"), "dmg"),
+            (root.join(cache::TEMP), "tsbuildinfo"),
+        ] {
+            if dir == root.join(cache::TEMP) {
+                let modules = root.join("node_modules");
+                if absent(&modules) {
+                    continue;
+                }
+                if local_dir(&modules).is_err() || (!absent(&dir) && local_dir(&dir).is_err()) {
+                    partial = true;
+                    continue;
+                }
             }
-            let path = entry.map_err(err)?.path();
-            if path.extension().is_some_and(|ext| ext == "dmg") {
-                paths.push(path);
+            if absent(&dir) {
+                continue;
+            }
+            local_dir(&dir)?;
+            for (index, entry) in fs::read_dir(&dir).map_err(err)?.enumerate() {
+                check()?;
+                if index >= 4096 {
+                    return Err("目录条目过多".into());
+                }
+                let path = entry.map_err(err)?.path();
+                if path.extension().is_some_and(|s| s == ext) {
+                    paths.push(path);
+                }
             }
         }
         paths.sort();
-        Ok(paths)
+        Ok((paths, partial))
     }
 
     // No recursion or direct path input. A session points to a project, never to a
-    // removable file. Every item must independently pass the normal release checks.
+    // removable file. Each artifact must pass its own checks.
     #[cfg(target_os = "macos")]
     pub(super) fn recommendations(
         platform: &dyn Platform,
@@ -336,7 +408,10 @@ mod inventory {
     ) -> PResult<Value> {
         let mut roots = HashSet::new();
         let mut files = HashSet::new();
-        let (mut projects, mut inspected, mut protected) = (0, 0, 0);
+        let mut inspected_roots = vec![];
+        let mut linked = Vec::new();
+        let mut retained = vec![];
+        let mut inspected = 0;
         let (mut skipped, mut limited, mut index_only) = (false, false, false);
         let mut budget = 2u64 * 1024 * 1024 * 1024;
         let mut bytes = 0;
@@ -379,12 +454,20 @@ mod inventory {
                 limited = true;
                 break;
             }
-            let Ok(paths) = releases(platform, root, key, local, check) else {
+            if root_check(root).is_ok_and(|dev| dev == local.dev())
+                && platform.directory_key(root).as_deref().ok() == Some(key)
+                && checkouts::linked_marker(root)
+            {
+                linked.push(root);
+                continue;
+            }
+            let Ok((paths, partial)) = artifacts(platform, root, key, local, check) else {
                 check()?;
                 skipped = true;
                 continue;
             };
-            projects += 1;
+            skipped |= partial;
+            inspected_roots.push(root);
             for path in paths {
                 check()?;
                 if inspected >= 64 {
@@ -392,34 +475,39 @@ mod inventory {
                     break 'projects;
                 }
                 inspected += 1;
-                protected += 1;
                 let Some(relative) = path.strip_prefix(root).ok().and_then(Path::to_str) else {
-                    continue;
-                };
-                let Ok(meta) = path.symlink_metadata() else {
                     skipped = true;
                     continue;
                 };
-                if !meta.is_file() || meta.uid() != local.uid() {
-                    continue;
-                }
-                if meta.len() > budget {
-                    limited = true;
-                    continue;
-                }
-                budget -= meta.len();
-                let Ok(target) = candidate(platform, root, relative, check) else {
-                    check()?;
-                    continue;
+                let cache = relative.ends_with(".tsbuildinfo");
+                let target = (|| -> PResult<Target> {
+                    let meta = path.symlink_metadata().map_err(|_| "无法读取文件身份")?;
+                    if !meta.is_file() || meta.uid() != local.uid() {
+                        return Err("非本人普通文件或存在链接".into());
+                    }
+                    if meta.len() > budget {
+                        limited = true;
+                        return Err("超出本轮自动检查上限".into());
+                    }
+                    budget -= meta.len();
+                    let t = candidate(platform, root, relative, check)?;
+                    if t.root_key != key || !files.insert(t.identity.key.clone()) {
+                        skipped = true;
+                        return Err("项目身份变化或重复文件".into());
+                    }
+                    Ok(t)
+                })();
+                let target = match target {
+                    Ok(t) => t,
+                    Err(reason) => {
+                        check()?;
+                        retained.push(json!({"root":root,"path":relative,"kind":if cache {"编译缓存"} else {"安装包"},"reason":reason}));
+                        continue;
+                    }
                 };
-                if target.root_key != key || !files.insert(target.identity.key.clone()) {
-                    skipped = true;
-                    continue;
-                }
-                protected -= 1;
                 bytes += target.allocated;
-                let item = json!({"id":id(),"root":root,"path":relative,"kind":"旧版发布包","bytes":target.allocated,
-                    "selectable":true,"reason":"包名匹配，版本低于项目声明，当前包存在且 Git 已忽略旧包。旧包可能是唯一副本。"});
+                let item = json!({"id":id(),"root":root,"path":relative,"kind":if cache {"编译缓存"} else {"旧版发布包"},"bytes":target.allocated,
+                    "selectable":true,"reason":if cache {cache::REASON} else {"包名匹配，版本低于项目声明，当前包存在且 Git 已忽略旧包。旧包可能是唯一副本。"}});
                 selection.candidates.push((item, target));
             }
         }
@@ -431,10 +519,10 @@ mod inventory {
             warnings.push("部分来源或会话未核实，建议仅覆盖已确认的关联项目。");
         }
         if index_only {
-            warnings.push("压缩记录或仅有索引的路径不用于自动检查。可从项目页单独盘点。");
+            warnings.push("部分记录仅有索引或未核实目录，已跳过自动检查。可单独检查项目。");
         }
         if skipped {
-            warnings.push("部分会话缺少可核实的本地 Git 主目录，或发布目录受限，已跳过。");
+            warnings.push("部分会话缺少可核实的本地 Git 主目录，或检查目录受限，已跳过。");
         }
         if limited {
             warnings.push("达到自动检查上限，未检查的项目和文件全部保留。可单独盘点项目。");
@@ -448,10 +536,10 @@ mod inventory {
             .iter()
             .map(|(row, _)| row)
             .collect::<Vec<_>>();
-        Ok(
-            json!({"id":selection.inventory,"items":items,"projects":projects,"bytes":bytes,
-            "protected":protected,"warnings":warnings}),
-        )
+        let mut report = json!({"id":selection.inventory,"items":items,"projects":inspected_roots.len(),"bytes":bytes,
+            "protected":retained.len(),"retained":retained,"inspectedRoots":inspected_roots,"linkedRoots":linked,"warnings":warnings});
+        super::super::resources::annotate(scan, &mut report, check)?;
+        Ok(report)
     }
 
     struct Meter<'a> {
@@ -551,7 +639,26 @@ mod inventory {
                 return Err("顶层条目过多，请缩小范围".into());
             }
         }
-        paths.sort();
+        // Meter individual nested caches before their directory to avoid
+        // counting their blocks twice in the rollup.
+        let modules = root.join("node_modules");
+        let tmp = root.join(cache::TEMP);
+        if [&modules, &tmp].iter().all(|dir| {
+            dir.symlink_metadata()
+                .is_ok_and(|m| m.is_dir() && m.dev() == dev)
+        }) {
+            for child in fs::read_dir(&tmp).map_err(err)? {
+                check()?;
+                let path = child.map_err(err)?.path();
+                if path.extension().is_some_and(|ext| ext == "tsbuildinfo") {
+                    paths.push(path);
+                }
+                if paths.len() >= 10000 {
+                    return Err("顶层条目过多，请缩小范围".into());
+                }
+            }
+        }
+        paths.sort_by_key(|p| (!p.starts_with(&tmp), p.clone()));
         let mut inspected = 0;
         for path in paths {
             let bytes = meter.size(&path, 0);
@@ -562,26 +669,29 @@ mod inventory {
                 continue;
             };
             let release = relative.starts_with("release/") && relative.ends_with(".dmg");
+            let cache = relative.ends_with(".tsbuildinfo") && !relative.starts_with("release/");
             let kind = match relative {
                 ".git" => "Git 元数据",
                 "node_modules" | ".venv" | "venv" => "依赖目录",
                 "dist" | "out" | "build" | "target" | ".next" => "构建目录",
                 "logs" | ".cache" | ".pytest_cache" => "日志或缓存",
                 _ if release => "发布包",
+                _ if cache => "编译缓存",
                 _ => "项目文件",
             };
             let key = id();
-            let candidate = if release {
+            let candidate = if release || cache {
                 inspected += 1;
                 if inspected <= 64 {
                     candidate(platform, root, relative, check)
                 } else {
-                    Err("超出发布包核验上限".into())
+                    Err("超出文件核验上限".into())
                 }
             } else {
                 Err("只读盘点，保留原件".into())
             };
             let reason = match &candidate {
+                Ok(_) if cache => cache::REASON,
                 Ok(_) => "包名与旧版本匹配，Git 已忽略。可能是唯一副本，仅支持手动移入废纸篓。",
                 Err(message) => message,
             };
@@ -676,7 +786,7 @@ impl Engine {
         #[cfg(not(target_os = "macos"))]
         {
             let _ = (scan, fresh);
-            Err("自动检查旧发布包仅支持 macOS".into())
+            Err("自动检查仅支持 macOS".into())
         }
     }
     pub fn project_inventory(&mut self, root: String) -> PResult<Value> {
@@ -713,7 +823,7 @@ impl Engine {
             Err("项目盘点优先在 macOS 验证".into())
         }
     }
-    fn verify_release(&self, target: &Target) -> PResult<()> {
+    fn verify_artifact(&self, target: &Target) -> PResult<()> {
         #[cfg(unix)]
         {
             let actual = inventory::candidate(
@@ -726,13 +836,15 @@ impl Engine {
                 return Ok(());
             }
             let reason = if actual.identity != target.identity {
-                "旧安装包内容或身份已变化"
+                "文件内容或身份已变化"
             } else if actual.change_time != target.change_time {
-                "旧安装包的文件属性已变化"
+                "文件属性已变化"
             } else if actual.allocated != target.allocated {
-                "旧安装包的磁盘占用已变化"
+                "文件的磁盘占用已变化"
             } else if actual.manifest != target.manifest {
-                "项目发布配置已变化"
+                "项目配置已变化"
+            } else if actual.cache_guard != target.cache_guard {
+                "源码或缓存目录身份已变化"
             } else if actual.guard.as_ref().map(|g| g.root_changed)
                 != target.guard.as_ref().map(|g| g.root_changed)
             {
@@ -754,7 +866,7 @@ impl Engine {
             || inventory_id != self.project.inventory
             || self.project.epoch != self.project_epoch()?
         {
-            return Err("请选择当前盘点中的旧发布包".into());
+            return Err("请选择本次核实的文件".into());
         }
         let mut seen = HashSet::new();
         let mut targets = vec![];
@@ -770,11 +882,13 @@ impl Engine {
             if !seen.insert(&target.identity.key) {
                 return Err("不可重复处理同一文件".into());
             }
-            self.verify_release(target)?;
+            self.verify_artifact(target)?;
             targets.push(target.clone());
             items.push(item.clone());
             total += target.allocated;
         }
+        // Moving a top-level cache changes the root ctime guarded by DMGs.
+        targets.sort_by_key(|t| !t.relative.contains('/'));
         let preview = id();
         self.project.preview = Some((preview.clone(), now(), targets));
         Ok(json!({"id":preview,"bytes":total,"items":items}))
@@ -815,7 +929,7 @@ impl Engine {
                 return Err("该清理任务不再有效".into());
             }
             let mut token = None;
-            let (state, receipt) = match self.verify_release(&target) {
+            let (state, receipt) = match self.verify_artifact(&target) {
                 Err(reason) => ("skipped", target.receipt(&key, "已跳过", &reason)),
                 Ok(()) => match self.platform.recycle_release(
                     &target.root,
@@ -862,7 +976,10 @@ impl Engine {
         let original: Value = parse(&original)?;
         if t.root.canonicalize().map_err(err)? != t.root
             || self.platform.directory_key(&t.root)? != t.root_key
-            || self.platform.directory_key(&t.root.join("release"))? != t.parent_key
+            || self
+                .platform
+                .directory_key(t.path().parent().ok_or("恢复目录无效")?)?
+                != t.parent_key
         {
             return Err("恢复目录身份已变化，请检查废纸篓".into());
         }
