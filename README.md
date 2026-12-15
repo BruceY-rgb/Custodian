@@ -18,10 +18,30 @@
   ·
   <a href="#清理原理">清理原理</a>
   ·
-  <a href="https://github.com/BruceY-rgb/Custodian/issues/new">反馈问题</a>
+  <a href="#开发者交流">交流与反馈</a>
 </p>
 
----
+<p align="center">
+  <img src="docs/media/scan-clean-undo.gif" width="800" alt="在新版 Custodian 中点击扫描，查看构建产物和旧安装包，点击清理，再点击撤销。窗口提示已恢复全部 5 项。">
+</p>
+
+<p align="center">
+  <strong>扫描 → 查看建议 → 清理 → 撤销</strong><br>
+  <sub>macOS 原生实录 · 隔离测试项目 · 已剪辑并标注点击</sub>
+</p>
+
+<details>
+<summary>查看 4 张分步截图，点击图片可放大</summary>
+
+| ① 扫描 | ② 查看建议 |
+| --- | --- |
+| [![主窗口已选中 Codex 和 Claude Code，点击扫描](docs/media/scan.png)](docs/media/scan.png) | [![建议整理 41 MiB 构建产物和 15 MiB 旧安装包与缓存](docs/media/suggestions.png)](docs/media/suggestions.png) |
+| **③ 移入废纸篓** | **④ 撤销并恢复** |
+| [![5 项文件已移入废纸篓，结果页提供撤销按钮](docs/media/cleanup.png)](docs/media/cleanup.png) | [![撤销完成，窗口底部提示已恢复全部 5 项](docs/media/restored.png)](docs/media/restored.png) |
+
+这次演示中，Custodian 将 5 项共 56 MiB 的测试内容移入废纸篓。撤销后，验收脚本核对了这 5 项的内容和另外 14 个保留文件，均与扫描前一致。
+
+</details>
 
 ## 第一次使用
 
@@ -61,7 +81,16 @@
 - **能力边界。** Gemini CLI 支持[只读会话识别](crates/engine/src/gemini.rs)。发现历史记录无法证明当前任务正在运行或等待审批。新版项目清理不删除会话历史，也不会停止外部开发服务。
 - **菜单栏。** 点击图标可快速扫描。浮窗点「清理」后还有一次确认。需要逐项挑选或限制检查范围时，请使用主窗口。右键菜单可完全退出应用。
 
-[报告问题](https://github.com/BruceY-rgb/Custodian/issues/new)时，请附上 macOS 版本、芯片型号、操作步骤、预期和实际结果。反馈公开可见，请隐去用户名、项目路径和对话内容。
+## 开发者交流
+
+<p align="center">
+  <strong>Custodian 微信交流群</strong><br><br>
+  <!-- 开放后替换为实际群二维码，并同步更新 alt 和下方说明。 -->
+  <img src="docs/media/wechat-placeholder.svg" width="128" alt="微信群二维码预留位，暂未开放"><br>
+  <sub>群二维码将在开放后公布。</sub>
+</p>
+
+欢迎在 [GitHub Issues](https://github.com/BruceY-rgb/Custodian/issues) 讨论 Agent 适配、清理规则和使用体验。[报告问题](https://github.com/BruceY-rgb/Custodian/issues/new)时，请附上 macOS 版本、芯片型号、操作步骤、预期和实际结果。反馈公开可见，请隐去用户名、项目路径和对话内容。
 
 ## 开发与验证
 

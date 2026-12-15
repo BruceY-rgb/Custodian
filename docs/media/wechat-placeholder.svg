@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160"
+     role="img" aria-labelledby="group-title group-desc">
+  <title id="group-title">微信群二维码预留位</title>
+  <desc id="group-desc">两个对话气泡，交流群暂未开放。</desc>
+  <rect x="1" y="1" width="158" height="158" rx="20" fill="#f2faf8" stroke="#d3ebe5" stroke-width="2"/>
+  <path d="M22 43V28Q22 22 28 22H43M117 22H132Q138 22 138 28V43M138 117V132Q138 138 132 138H117M43 138H28Q22 138 22 132V117"
+        stroke="#60ac9f" fill="none" stroke-width="4" stroke-linecap="round"/>
+  <path d="M42 64a31 24 0 1 1 62 0 31 24 0 0 1-31 24q-6 0-12-2L48 92l3-11a31 24 0 0 1-9-17" fill="#08796a"/>
+  <g fill="#f2faf8"><circle cx="62" cy="61" r="3.5"/><circle cx="83" cy="61" r="3.5"/></g>
+  <path d="M74 82a24 19 0 1 1 40 14l3 9-11-5a24 19 0 0 1-32-18" fill="#75e5cc" stroke="#f2faf8" stroke-width="3" stroke-linejoin="round"/>
+  <g fill="#103e3c"><circle cx="90" cy="80" r="2.7"/><circle cx="106" cy="80" r="2.7"/></g>
+  <text x="80" y="125" text-anchor="middle" font-family="-apple-system, PingFang SC, Microsoft YaHei, sans-serif" font-weight="600" font-size="15" fill="#164a47">暂未开放</text>
+</svg>
