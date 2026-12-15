@@ -9,15 +9,17 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
     },
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tauri::{
-    menu::Menu, tray::TrayIconBuilder, AppHandle, Emitter, Manager, RunEvent, WebviewWindowBuilder,
-    WindowEvent,
+    menu::Menu,
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, RunEvent, WebviewUrl,
+    WebviewWindowBuilder, WindowEvent,
 };
 
 type Result<T> = std::result::Result<T, String>;
@@ -147,6 +149,96 @@ enum Request {
     RunBaseline,
 }
 // Synchronous command keeps AppKit's modal panel on the UI thread.
+// Menu-bar popover. It is created on first use, hidden on blur, and destroyed
+// with the workbench so closing the workbench still lets the app exit.
+const POPOVER: &str = "popover";
+const POPOVER_WIDTH: f64 = 404.0;
+static POPOVER_HIDDEN_AT: AtomicU64 = AtomicU64::new(0);
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+fn toggle_popover(
+    app: &AppHandle,
+    rect: tauri::Rect,
+    click: PhysicalPosition<f64>,
+) -> tauri::Result<()> {
+    if let Some(window) = app.get_webview_window(POPOVER) {
+        if window.is_visible().unwrap_or(false) {
+            return window.hide();
+        }
+        // Clicking the icon blurs the popover first, which hides it. Without this
+        // the same click would immediately open it again.
+        if now_ms().saturating_sub(POPOVER_HIDDEN_AT.load(Ordering::Acquire)) < 300 {
+            return Ok(());
+        }
+    }
+    let window = match app.get_webview_window(POPOVER) {
+        Some(window) => window,
+        None => WebviewWindowBuilder::new(app, POPOVER, WebviewUrl::App("index.html".into()))
+            .inner_size(POPOVER_WIDTH, 640.0)
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .resizable(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .visible(false)
+            .build()?,
+    };
+    let monitor = app
+        .monitor_from_point(click.x, click.y)
+        .ok()
+        .flatten()
+        .or_else(|| app.primary_monitor().ok().flatten());
+    let scale = monitor
+        .as_ref()
+        .map_or(window.scale_factor()?, |m| m.scale_factor());
+    let at = rect.position.to_physical::<f64>(scale);
+    let size = rect.size.to_physical::<f64>(scale);
+    let width = POPOVER_WIDTH * scale;
+    // The icon rectangle is only trusted when the click really landed on it. Menu
+    // bar managers that fold icons away report a stale rectangle, so then anchor
+    // on the click itself, which is always where the person is looking.
+    let on_icon = size.width > 0.0
+        && click.x >= at.x - 2.0
+        && click.x <= at.x + size.width + 2.0
+        && click.y >= at.y - 2.0
+        && click.y <= at.y + size.height + 2.0;
+    let (centre, mut y) = if on_icon {
+        (at.x + size.width / 2.0, at.y + size.height + 2.0 * scale)
+    } else {
+        (click.x, click.y + 14.0 * scale)
+    };
+    let mut x = centre - width / 2.0;
+    if let Some(m) = &monitor {
+        let (left, span) = (m.position().x as f64, m.size().width as f64);
+        x = x.clamp(left + 6.0 * scale, left + span - width - 6.0 * scale);
+        y = y.max(m.position().y as f64);
+    }
+    window.set_position(PhysicalPosition::new(x, y))?;
+    window.show()?;
+    window.set_focus()
+}
+#[tauri::command]
+fn fit_popover(app: AppHandle, height: f64) {
+    if let Some(window) = app.get_webview_window(POPOVER) {
+        let _ = window.set_size(LogicalSize::new(POPOVER_WIDTH, height.clamp(160.0, 920.0)));
+    }
+}
+#[tauri::command]
+fn hide_popover(app: AppHandle) {
+    if let Some(window) = app.get_webview_window(POPOVER) {
+        let _ = window.hide();
+    }
+}
+#[tauri::command]
+fn open_main(app: AppHandle) {
+    hide_popover(app.clone());
+    show(&app);
+}
 #[tauri::command]
 fn choose_project() -> Result<Option<String>> {
     #[cfg(target_os = "macos")]
@@ -202,7 +294,9 @@ async fn workbench(app: AppHandle, request: Request) -> Result<Value> {
                         // Display only. A closed window must not fail the scan.
                         let progress = |mut value: Value| {
                             value["scanId"] = json!(current);
-                            let _ = app.emit_to("main", "scan-progress", value);
+                            // Both the workbench and the menu-bar popover can start a scan. Each
+                            // filters by scan id, so broadcast rather than address one window.
+                            let _ = app.emit("scan-progress", value);
                         };
                         match request {
                             Request::ProjectInventory { root, .. } => {
@@ -342,7 +436,7 @@ fn main() {
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
-        .invoke_handler(tauri::generate_handler![workbench, choose_project])
+        .invoke_handler(tauri::generate_handler![workbench, choose_project, fit_popover, hide_popover, open_main])
         .setup(|app| {
             let data = data_dir(app.path().app_local_data_dir()?)?;
             let host = init_host(&data)?;
@@ -376,6 +470,7 @@ fn main() {
             )?;
             TrayIconBuilder::new()
                 .menu(&menu)
+                .show_menu_on_left_click(false)
                 .tooltip("Custodian")
                 .icon(app.default_window_icon().ok_or("应用图标缺失")?.clone())
                 .on_menu_event(|app, event| match event.id().as_ref() {
@@ -394,6 +489,20 @@ fn main() {
                     }
                     "quit" => app.exit(0),
                     _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        rect,
+                        position,
+                        ..
+                    } = event
+                    {
+                        if let Err(e) = toggle_popover(tray.app_handle(), rect, position) {
+                            eprintln!("popover: {e}")
+                        }
+                    }
                 })
                 .build(app)?;
             #[cfg(target_os = "macos")]
@@ -424,8 +533,18 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
-                window.state::<Arc<Host>>().lifecycle(false);
+            match (window.label(), event) {
+                ("main", WindowEvent::Destroyed) => {
+                    window.state::<Arc<Host>>().lifecycle(false);
+                    if let Some(popover) = window.app_handle().get_webview_window(POPOVER) {
+                        let _ = popover.destroy();
+                    }
+                }
+                (POPOVER, WindowEvent::Focused(false)) => {
+                    POPOVER_HIDDEN_AT.store(now_ms(), Ordering::Release);
+                    let _ = window.hide();
+                }
+                _ => {}
             }
         })
         .build(tauri::generate_context!())

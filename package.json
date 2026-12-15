@@ -8,7 +8,8 @@
     "build": "tsc --noEmit && vite build",
     "tauri": "tauri",
     "verify": "node acceptance/verify.cjs",
-    "verify:macos": "node acceptance/verify.cjs --native"
+    "verify:macos": "node acceptance/verify.cjs --native",
+    "bundle:macos": "npm run tauri -- build --bundles app --no-sign -- --locked && sh scripts/sign-macos-local.sh"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
