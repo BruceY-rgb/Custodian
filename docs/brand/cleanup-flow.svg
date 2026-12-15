@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 472" width="840" height="472"
+     role="img" aria-labelledby="cleanup-flow-title cleanup-flow-desc">
+  <title id="cleanup-flow-title">Custodian 如何决定是否移动一项文件</title>
+  <desc id="cleanup-flow-desc">只检查能核实归属的项目，未勾选的内容留在原处，点击清理后再次核对，复查通过才移入废纸篓，撤销时不会覆盖同名文件。</desc>
+  <defs>
+    <marker id="down" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+      <path fill="#108172" d="M0 0 10 5 0 10Z"/>
+    </marker>
+    <marker id="side" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+      <path fill="#61818a" d="M0 0 10 5 0 10Z"/>
+    </marker>
+    <style>
+      text {font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;fill:#11343c}
+      .name {font-size:22px;font-weight:650}
+      .detail {font-size:17px;fill:#435f68}
+      .condition {font-size:17px;font-weight:550;text-anchor:middle;fill:#415d66}
+      .icon {stroke:#087466;stroke-width:2.5;fill:none;stroke-linecap:round;stroke-linejoin:round}
+    </style>
+  </defs>
+  <rect width="840" height="472" rx="20" fill="#f3f9f9"/>
+  <g stroke="#108172" stroke-width="2.5" marker-end="url(#down)">
+    <path d="M204 112V134"/><path d="M204 224V246"/><path d="M204 336V358"/>
+  </g>
+  <g stroke="#61818a" stroke-width="2" marker-end="url(#side)">
+    <path d="M376 68H548"/><path d="M376 180H548"/><path d="M376 292H548"/>
+    <path d="M376 404H548" stroke-dasharray="5 4"/>
+  </g>
+  <g class="condition">
+    <text x="460" y="56">归属不明</text><text x="460" y="168">未勾选</text>
+    <text x="460" y="280">复查未通过</text><text x="460" y="392">点击「撤销」</text>
+  </g>
+  <g fill="#fff" stroke="#bedbd8" stroke-width="1.5">
+    <rect x="32" y="24" width="344" height="88" rx="12"/>
+    <rect x="32" y="136" width="344" height="88" rx="12"/>
+    <rect x="32" y="248" width="344" height="88" rx="12"/>
+    <rect x="32" y="360" width="344" height="88" rx="12" fill="#d5f8ec" stroke="#5ac9ad"/>
+  </g>
+  <g class="icon">
+    <g transform="translate(76 68)"><circle cx="-3" cy="-3" r="11"/><path d="M5 5 15 15M-8 -3H2M-3 -8V2"/></g>
+    <g transform="translate(76 180)"><rect x="-13" y="-13" width="26" height="26" rx="5"/><path d="M-7 0 -2 5 8 -5"/></g>
+    <g transform="translate(76 292)"><path d="M0 -16 14 -10V0Q13 10 0 17Q-13 10 -14 0V-10Z M-6 0 -2 4 6 -4"/></g>
+    <g transform="translate(76 404)"><path d="M-15 -9H15M-6 -9V-14H6V-9M-11 -9 -9 14H9L11 -9M-4 -3V8M4 -3V8"/></g>
+  </g>
+  <g class="name">
+    <text x="112" y="62">本机扫描</text>
+    <text x="112" y="174">勾选并点击「清理」</text>
+    <text x="112" y="286">移动前再次核对</text>
+    <text x="112" y="398">移入废纸篓</text>
+    <text x="576" y="62">跳过该项目</text>
+    <text x="576" y="174">留在原处</text>
+    <text x="576" y="286">停止或跳过该项</text>
+    <text x="576" y="398">尝试恢复原位</text>
+  </g>
+  <g class="detail">
+    <text x="112" y="90">核对会话目录和 Git 仓库</text>
+    <text x="112" y="202">可在「全部查看」调整选择</text>
+    <text x="112" y="314">检查文件身份、内容和占用</text>
+    <text x="112" y="426">逐项记录处理结果</text>
+    <text x="576" y="90">不根据目录名猜测归属</text>
+    <text x="576" y="202">工作树需手动勾选</text>
+    <text x="576" y="314">例如文件已被替换</text>
+    <text x="576" y="426">不覆盖同名文件</text>
+  </g>
+</svg>

@@ -1,11 +1,12 @@
-# Custodian logo
+# Custodian 品牌素材
 
-`logo.svg` / `logo.png` (1024) / `logo-256.png`：应用图标。
+| 素材 | 用途 |
+| --- | --- |
+| [logo.svg](logo.svg) · [logo.png](logo.png) · [logo-256.png](logo-256.png) | 品牌图标及两种尺寸的位图 |
+| [custodian.svg](custodian.svg) | GitHub 首页横幅，内嵌矢量图标和字标 |
+| [cleanup-flow.svg](cleanup-flow.svg) | 主窗口的清理流程与保留条件 |
+| [应用与菜单栏图标](../../src-tauri/icons/) | 桌面安装包和菜单栏使用的图标 |
 
-含义：
-- 扫帚 = 清理（对标“Clean”），闪光 = 清理后的干净。
-- 刷毛里镂空的 `>_` = 终端提示符，说明清理对象是 Codex、Claude Code 这类 Agent 留下的会话、构建产物和依赖。
-- 扫帚下方的横线 = 被扫过的日志行，末端琥珀色短线是光标。
+扫帚代表清理，刷毛里镂空的 `>_` 是终端提示符。扫帚下方的横线代表扫过的日志行，末端的琥珀色短线是光标。
 
-配色沿用界面：薄荷 #5cf2c4 → 青 #4cc9f0 的刷毛，琥珀 #ffcf6b 的扫帚柄和闪光，底色 #18292e → #0a1316。
-尚未替换 `src-tauri/icons`，确认后再生成 .icns/.ico 并替换。
+图标沿用界面的薄荷绿 `#5cf2c4`、青色 `#4cc9f0` 和琥珀色 `#ffcf6b`。README 配图使用浅色底和深色文字，在 GitHub 两种主题下保持相同的对比度。
