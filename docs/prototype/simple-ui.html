@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Custodian · 简化界面原型</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{
+  --bg1:#071a22; --bg2:#0b3a3f; --bg3:#124f4a;
+  --glass:rgba(255,255,255,.07); --glass2:rgba(255,255,255,.11); --line:rgba(255,255,255,.12);
+  --text:#f2fbf9; --dim:rgba(242,251,249,.62); --faint:rgba(242,251,249,.38);
+  --mint:#5cf2c4; --cyan:#4cc9f0; --amber:#ffcf6b; --rose:#ff7a90;
+  --grad:linear-gradient(135deg,#5cf2c4,#4cc9f0);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{font:14px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif;color:var(--text);
+  background:radial-gradient(1200px 700px at 20% 0%,#16505a 0,transparent 60%),radial-gradient(900px 600px at 100% 100%,#0e3d36 0,transparent 55%),#04101a;
+  display:flex;align-items:center;justify-content:center;padding:24px;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+.win{width:min(1080px,100%);height:min(700px,calc(100vh - 48px));min-height:560px;border-radius:16px;overflow:hidden;position:relative;display:flex;
+  background:linear-gradient(160deg,var(--bg2),var(--bg1) 70%);box-shadow:0 40px 100px rgba(0,0,0,.55),0 0 0 1px var(--line)}
+.lights{position:absolute;top:16px;left:16px;display:flex;gap:8px;z-index:20}
+.lights i{width:12px;height:12px;border-radius:50%;background:#ff5f57}.lights i:nth-child(2){background:#febc2e}.lights i:nth-child(3){background:#28c840}
+/* sidebar */
+aside{width:210px;padding:56px 12px 16px;display:flex;flex-direction:column;gap:2px;background:rgba(0,0,0,.18);border-right:1px solid var(--line);flex:none}
+.nav{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:9px;color:var(--dim);text-align:left;width:100%;transition:.15s}
+.nav:hover{background:var(--glass)}
+.nav.on{background:var(--glass2);color:var(--text)}
+.nav svg{width:18px;height:18px;flex:none}
+.nav .n{margin-left:auto;font-size:11px;color:var(--bg1);background:var(--mint);border-radius:9px;padding:1px 7px;font-weight:600}
+.sp{flex:1}
+.disk{padding:12px;border-radius:10px;background:var(--glass);font-size:12px;color:var(--dim)}
+.disk b{display:block;color:var(--text);font-size:13px;margin-bottom:6px}
+.bar{height:5px;border-radius:3px;background:rgba(255,255,255,.14);overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:var(--grad)}
+/* main */
+main{flex:1;position:relative;min-width:0}
+.view{position:absolute;inset:0;display:none;flex-direction:column;padding:56px 36px 28px;overflow:auto}
+.view.on{display:flex;animation:in .35s ease}
+@keyframes in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+h1{font-size:28px;font-weight:700;letter-spacing:-.01em}
+h2{font-size:18px;font-weight:650}
+.sub{color:var(--dim);margin-top:6px;max-width:520px}
+.center{align-items:center;justify-content:center;text-align:center}
+/* orb button */
+.orb{position:relative;width:200px;height:200px;margin:28px 0 24px;flex:none}
+.orb::before,.orb::after{content:"";position:absolute;inset:-18px;border-radius:50%;background:radial-gradient(circle,rgba(92,242,196,.28),transparent 68%);animation:pulse 3.2s ease-in-out infinite}
+.orb::after{inset:-40px;animation-delay:1.6s;opacity:.6}
+@keyframes pulse{0%,100%{transform:scale(.92);opacity:.5}50%{transform:scale(1.06);opacity:1}}
+.orb button{position:relative;z-index:2;width:100%;height:100%;border-radius:50%;font-size:22px;font-weight:700;color:#04231f;
+  background:radial-gradient(circle at 30% 25%,#b8ffe9,#5cf2c4 45%,#2bb8c9);box-shadow:inset 0 -8px 24px rgba(0,80,90,.35),0 18px 50px rgba(76,201,240,.35);transition:.2s}
+.orb button:hover{transform:scale(1.04)}.orb button:active{transform:scale(.98)}
+.cta{padding:12px 30px;border-radius:24px;background:var(--grad);color:#04231f;font-weight:700;box-shadow:0 8px 24px rgba(76,201,240,.3);transition:.15s}
+.cta:hover{transform:translateY(-1px);filter:brightness(1.06)}
+.ghost{padding:12px 22px;border-radius:24px;color:var(--dim)}.ghost:hover{color:var(--text)}
+.hint{font-size:12px;color:var(--faint);margin-top:14px}
+/* ring */
+.ring{position:relative;width:220px;height:220px;margin:20px 0}
+.ring svg{width:100%;height:100%;transform:rotate(-90deg)}
+.ring circle{fill:none;stroke-width:10;stroke-linecap:round}
+.ring .t{stroke:rgba(255,255,255,.1)}.ring .p{stroke:url(#g);transition:stroke-dashoffset .3s linear}
+.ring .in{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.ring .in b{font-size:38px;font-weight:700;font-variant-numeric:tabular-nums}.ring .in span{color:var(--dim);font-size:12px}
+.log{height:20px;color:var(--dim);font-size:13px;margin-top:6px}
+/* result cards */
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:26px 0 0}
+.card{padding:20px 18px 16px;border-radius:14px;background:var(--glass);border:1px solid var(--line);display:flex;flex-direction:column;gap:6px;text-align:left;transition:.2s;min-height:200px}
+.card:hover{background:var(--glass2);transform:translateY(-2px)}
+.ico{width:46px;height:46px;border-radius:13px;display:grid;place-items:center;margin-bottom:6px}
+.ico svg{width:24px;height:24px}
+.card .big{font-size:26px;font-weight:700;margin-top:auto;font-variant-numeric:tabular-nums}
+.card p{color:var(--dim);font-size:12.5px}
+.card .link{color:var(--mint);font-size:12.5px;margin-top:6px}
+.sw{display:flex;align-items:center;gap:8px;color:var(--dim);font-size:12px;margin-top:4px}
+.tg{width:34px;height:20px;border-radius:10px;background:rgba(255,255,255,.2);position:relative;transition:.2s;flex:none}
+.tg::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:.2s}
+.tg.on{background:var(--mint)}.tg.on::after{left:16px}
+.runbar{margin-top:auto;display:flex;align-items:center;justify-content:center;padding-top:22px;gap:18px}
+.runbtn{width:92px;height:92px;border-radius:50%;font-weight:700;font-size:16px;color:#04231f;background:radial-gradient(circle at 30% 25%,#b8ffe9,#5cf2c4 45%,#2bb8c9);box-shadow:0 14px 36px rgba(76,201,240,.35);transition:.2s;line-height:1.2}
+.runbtn:hover{transform:scale(1.05)}.runbtn small{display:block;font-size:11px;font-weight:600;opacity:.75}
+/* two pane */
+.pane{display:grid;grid-template-columns:250px 1fr;gap:18px;flex:1;min-height:0;margin-top:18px}
+.list{display:flex;flex-direction:column;gap:4px;overflow:auto}
+.row{display:flex;align-items:center;gap:12px;padding:11px 12px;border-radius:10px;text-align:left;width:100%;border:1px solid transparent}
+.row:hover{background:var(--glass)}.row.on{background:var(--glass2);border-color:var(--line)}
+.row .ico{width:34px;height:34px;border-radius:9px;margin:0}.row .ico svg{width:18px;height:18px}
+.row .m{flex:1;min-width:0}.row .m b{display:block;font-weight:600}.row .m span{font-size:12px;color:var(--dim)}
+.row em{font-style:normal;color:var(--dim);font-size:12.5px;font-variant-numeric:tabular-nums}
+.ck{width:18px;height:18px;border-radius:5px;border:1.5px solid var(--faint);display:grid;place-items:center;flex:none;transition:.15s}
+.ck.on{background:var(--mint);border-color:var(--mint)}
+.ck.on::after{content:"";width:9px;height:5px;border-left:2px solid #04231f;border-bottom:2px solid #04231f;transform:rotate(-45deg) translate(1px,-1px)}
+.panel{background:var(--glass);border:1px solid var(--line);border-radius:14px;padding:6px 8px;overflow:auto;display:flex;flex-direction:column}
+.panel header{padding:14px 12px 10px;border-bottom:1px solid var(--line);margin-bottom:4px}
+.panel header p{color:var(--dim);font-size:12.5px;margin-top:2px}
+.item{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:9px;text-align:left;width:100%}
+.item:hover{background:var(--glass)}
+.item .m{flex:1;min-width:0}.item b{font-weight:550;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item span{font-size:12px;color:var(--faint);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item em{font-style:normal;color:var(--dim);font-variant-numeric:tabular-nums;font-size:13px}
+.tag{font-size:11px;padding:1px 7px;border-radius:6px;background:rgba(255,207,107,.16);color:var(--amber);margin-left:6px;font-weight:500}
+.foot{display:flex;align-items:center;gap:14px;padding-top:16px}
+.foot .sum{flex:1;color:var(--dim)}.foot .sum b{color:var(--text);font-size:16px}
+.back{color:var(--dim);display:inline-flex;align-items:center;gap:4px;margin-bottom:10px;width:fit-content}.back:hover{color:var(--text)}
+/* done */
+.check{width:120px;height:120px;border-radius:50%;background:var(--grad);display:grid;place-items:center;margin-bottom:22px;box-shadow:0 18px 50px rgba(76,201,240,.4);animation:pop .5s cubic-bezier(.2,1.6,.4,1)}
+.check svg{width:56px;height:56px;stroke:#04231f}
+@keyframes pop{from{transform:scale(.4);opacity:0}}
+.stats{display:flex;gap:36px;margin:22px 0 26px}.stats div{text-align:center}.stats b{display:block;font-size:22px}.stats span{font-size:12px;color:var(--dim)}
+.note{font-size:12.5px;color:var(--dim);margin-top:18px;padding:10px 14px;background:var(--glass);border-radius:10px}
+.note a{color:var(--mint);cursor:pointer}
+/* onboarding overlay */
+.ob{position:absolute;inset:0;z-index:30;background:linear-gradient(160deg,#0b3a3f,#05161d);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:40px}
+.ob.hide{display:none}
+.slide{display:none;flex-direction:column;align-items:center;max-width:560px;animation:in .4s ease}.slide.on{display:flex}
+.logo{width:92px;height:92px;border-radius:24px;background:var(--grad);display:grid;place-items:center;margin-bottom:26px;box-shadow:0 20px 50px rgba(76,201,240,.35)}
+.logo svg{width:48px;height:48px;stroke:#04231f}
+.src{display:flex;flex-direction:column;gap:10px;margin:24px 0 8px;width:100%}
+.src .row{background:var(--glass);border:1px solid var(--line);padding:14px}
+.dots{display:flex;gap:8px;margin-top:30px}.dots i{width:7px;height:7px;border-radius:50%;background:var(--faint)}.dots i.on{background:var(--mint);width:20px;border-radius:4px}
+.ob .acts{display:flex;gap:10px;margin-top:26px}
+.safe{display:flex;gap:22px;margin:24px 0 4px}.safe div{flex:1;font-size:12.5px;color:var(--dim)}.safe b{display:block;color:var(--text);font-size:14px;margin-bottom:3px}
+.toast{position:absolute;left:50%;bottom:24px;transform:translateX(-50%) translateY(20px);opacity:0;background:rgba(10,30,36,.95);border:1px solid var(--line);padding:10px 18px;border-radius:12px;font-size:13px;transition:.3s;z-index:40;pointer-events:none}
+.toast.on{opacity:1;transform:translateX(-50%)}
+.switch-row{display:flex;align-items:center;gap:14px;padding:14px 12px;border-bottom:1px solid var(--line)}.switch-row:last-child{border:0}
+.switch-row .m{flex:1}.switch-row b{display:block;font-weight:600}.switch-row span{font-size:12.5px;color:var(--dim)}
+.demo-ctl{position:fixed;right:14px;bottom:10px;font-size:11px;color:var(--faint)}.demo-ctl button{text-decoration:underline;margin-left:8px}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute"><defs>
+<linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5cf2c4"/><stop offset="1" stop-color="#4cc9f0"/></linearGradient>
+<symbol id="i-scan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+<symbol id="i-broom" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 3 11 11"/><path d="M11 11c-4 0-7 3-7 8 5 0 8-3 8-7"/><path d="M8 15l1 1"/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v6c0 4.5 3 7.5 7 9 4-1.500 7-4.500 7-9V6z"/><path d="m9 12 2 2 4-4"/></symbol>
+<symbol id="i-box" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m21 8-9-5-9 5 9 5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/></symbol>
+<symbol id="i-branch" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="9" r="2"/><path d="M6 7v10M18 11c0 4-12 2-12 6"/></symbol>
+<symbol id="i-pkg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 3v6l3-2 3 2V3"/></symbol>
+<symbol id="i-bolt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></symbol>
+<symbol id="i-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 6-6 6 6 6"/></symbol>
+</defs></svg>
+
+<div class="win" id="win">
+  <div class="lights"><i></i><i></i><i></i></div>
+
+  <!-- ONBOARDING -->
+  <div class="ob" id="ob">
+    <div class="slide on" data-s="0">
+      <div class="logo"><svg><use href="#i-broom"/></svg></div>
+      <h1>让 AI 开发不再吃掉你的磁盘</h1>
+      <p class="sub">Codex、Claude Code 会留下大量构建产物、旧工作树和缓存。Custodian 帮你找出来，一键清理。</p>
+      <div class="safe">
+        <div><b>只移入废纸篓</b>随时可恢复</div>
+        <div><b>先看再清</b>每一项都能核对</div>
+        <div><b>不碰源码</b>会话历史默认保留</div>
+      </div>
+      <div class="acts"><button class="cta" onclick="obNext()">继续</button></div>
+    </div>
+    <div class="slide" data-s="1">
+      <h1>我们要看哪里？</h1>
+      <p class="sub">只读取本机的项目目录与会话索引，不上传任何内容。之后可在设置中修改。</p>
+      <div class="src">
+        <button class="row" onclick="tgl(this)"><div class="ico" style="background:rgba(92,242,196,.16);color:var(--mint)"><svg><use href="#i-bolt"/></svg></div><div class="m"><b>Claude Code</b><span>~/.claude · 已发现 38 个会话</span></div><div class="ck on"></div></button>
+        <button class="row" onclick="tgl(this)"><div class="ico" style="background:rgba(76,201,240,.16);color:var(--cyan)"><svg><use href="#i-scan"/></svg></div><div class="m"><b>Codex</b><span>~/.codex · 已发现 52 个会话</span></div><div class="ck on"></div></button>
+        <button class="row" onclick="tgl(this)"><div class="ico" style="background:rgba(255,255,255,.1);color:var(--dim)"><svg><use href="#i-folder"/></svg></div><div class="m"><b>另选文件夹…</b><span>手动加入项目目录</span></div><div class="ck"></div></button>
+      </div>
+      <div class="acts"><button class="ghost" onclick="obNext(-1)">返回</button><button class="cta" onclick="obNext()">授权并继续</button></div>
+    </div>
+    <div class="slide" data-s="2">
+      <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg></div>
+      <h1>准备就绪</h1>
+      <p class="sub">点一下「扫描」，约 20 秒后你会看到可以释放多少空间。在你确认之前，不会删除任何文件。</p>
+      <div class="acts"><button class="cta" onclick="finishOb()">开始使用</button></div>
+    </div>
+    <div class="dots" id="dots"><i class="on"></i><i></i><i></i></div>
+  </div>
+
+  <aside>
+    <button class="nav on" data-v="home"><svg><use href="#i-scan"/></svg>智能扫描</button>
+    <button class="nav" data-v="clean"><svg><use href="#i-broom"/></svg>空间清理<span class="n" id="navN" style="display:none">6.8 GB</span></button>
+    <button class="nav" data-v="proj"><svg><use href="#i-folder"/></svg>项目</button>
+    <button class="nav" data-v="guard"><svg><use href="#i-shield"/></svg>守护</button>
+    <div class="sp"></div>
+    <div class="disk"><b>Macintosh HD</b>已用 412 GB / 512 GB<div class="bar"><i style="width:80%"></i></div></div>
+  </aside>
+
+  <main>
+    <!-- HOME -->
+    <section class="view center on" id="v-home">
+      <h1>欢迎回来</h1>
+      <p class="sub">上次扫描：从未。让我们看看有多少空间可以找回。</p>
+      <div class="orb"><button onclick="startScan()">扫描</button></div>
+      <p class="hint">默认只检查 Claude Code 与 Codex 留下的文件</p>
+    </section>
+
+    <!-- SCANNING -->
+    <section class="view center" id="v-scan">
+      <h2 id="scanTitle">正在扫描…</h2>
+      <div class="ring"><svg viewBox="0 0 100 100"><circle class="t" cx="50" cy="50" r="44"/><circle class="p" id="ringP" cx="50" cy="50" r="44" stroke-dasharray="276.46" stroke-dashoffset="276.46"/></svg>
+        <div class="in"><b id="scanGB">0.0 GB</b><span>已发现可清理</span></div></div>
+      <div class="log" id="scanLog">准备中</div>
+      <button class="ghost" style="margin-top:20px" onclick="stopScan()">停止</button>
+    </section>
+
+    <!-- RESULT -->
+    <section class="view" id="v-result">
+      <h1>发现 <span id="rTotal" style="background:var(--grad);-webkit-background-clip:text;color:transparent">9.4 GB</span> 可以整理</h1>
+      <p class="sub">已为你勾选安全项目。点开卡片可以逐项查看。</p>
+      <div class="cards">
+        <button class="card" onclick="openClean('build')">
+          <div class="ico" style="background:rgba(92,242,196,.16);color:var(--mint)"><svg><use href="#i-box"/></svg></div>
+          <h2>构建产物</h2><p>Cargo target、.next 等可重新生成的文件</p>
+          <div class="big" id="cB">5.2 GB</div><span class="link">查看 14 项 ›</span>
+        </button>
+        <button class="card" onclick="openClean('tree')">
+          <div class="ico" style="background:rgba(76,201,240,.16);color:var(--cyan)"><svg><use href="#i-branch"/></svg></div>
+          <h2>闲置工作树</h2><p>超过 7 天未用、没有未提交改动的 Agent 副本</p>
+          <div class="big" id="cT">1.6 GB</div><span class="link">查看 5 项 ›</span>
+        </button>
+        <button class="card" onclick="openClean('old')">
+          <div class="ico" style="background:rgba(255,207,107,.16);color:var(--amber)"><svg><use href="#i-pkg"/></svg></div>
+          <h2>旧安装包与缓存</h2><p>已被新版本取代的 Electron 映像、编译缓存</p>
+          <div class="big" id="cO">2.6 GB</div><span class="link">查看 4 项 ›</span>
+        </button>
+      </div>
+      <div class="runbar">
+        <button class="ghost" onclick="openClean('build')">全部查看</button>
+        <button class="runbtn" onclick="runClean()">清理<small id="runSz">6.8 GB</small></button>
+        <span style="width:84px"></span>
+      </div>
+    </section>
+
+    <!-- CLEAN DETAIL -->
+    <section class="view" id="v-clean">
+      <button class="back" onclick="show('result')"><svg width="16" height="16"><use href="#i-chev"/></svg>返回概览</button>
+      <h1>空间清理</h1>
+      <div class="pane">
+        <div class="list" id="catList"></div>
+        <div class="panel" id="itemPanel"></div>
+      </div>
+      <div class="foot"><div class="sum">已选 <b id="selSz">0 GB</b> · 将移入废纸篓，可随时恢复</div><button class="cta" onclick="runClean()">移入废纸篓</button></div>
+    </section>
+
+    <!-- DONE -->
+    <section class="view center" id="v-done">
+      <div class="check"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg></div>
+      <h1>已释放 <span id="dSz">6.8 GB</span></h1>
+      <p class="sub">文件已移入废纸篓。清空废纸篓后，磁盘空间才会真正回到你手里。</p>
+      <div class="stats"><div><b id="dN">23</b><span>已整理项目</span></div><div><b>0</b><span>源码被改动</span></div><div><b>可恢复</b><span>废纸篓中</span></div></div>
+      <div style="display:flex;gap:10px"><button class="cta" onclick="show('home');reset()">完成</button><button class="ghost" onclick="undo()">撤销</button></div>
+      <div class="note">已跳过 2 项正在使用的目录，原因：有程序占用。 <a onclick="toast('已跳过：atlas-console/target（占用中）· api-gateway/.next（7 天内更新）')">查看详情</a></div>
+    </section>
+
+    <!-- PROJECTS -->
+    <section class="view" id="v-proj">
+      <h1>项目</h1><p class="sub">按项目查看 AI 工具占用了多少空间。</p>
+      <div class="panel" style="margin-top:18px" id="projList"></div>
+    </section>
+
+    <!-- GUARD -->
+    <section class="view" id="v-guard">
+      <h1>守护</h1><p class="sub">在后台提醒你，不会擅自删除任何文件。</p>
+      <div class="panel" style="margin-top:18px">
+        <div class="switch-row"><div class="m"><b>空间提醒</b><span>可清理内容超过 10 GB 时通知我</span></div><button class="tg on" onclick="this.classList.toggle('on')"></button></div>
+        <div class="switch-row"><div class="m"><b>每周自动扫描</b><span>每周一早上扫描，仅提醒，不清理</span></div><button class="tg" onclick="this.classList.toggle('on')"></button></div>
+        <div class="switch-row"><div class="m"><b>退出窗口后继续在菜单栏运行</b><span>占用内存约 20 MB</span></div><button class="tg on" onclick="this.classList.toggle('on')"></button></div>
+        <div class="switch-row"><div class="m"><b>保留列表</b><span>3 个项目已标记为「永不清理」</span></div><button class="ghost" style="padding:6px 14px;color:var(--mint)">管理</button></div>
+      </div>
+    </section>
+  </main>
+  <div class="toast" id="toast"></div>
+</div>
+<div class="demo-ctl">原型演示<button onclick="location.reload()">重新开始</button></div>
+
+<script>
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const ICON={build:'i-box',tree:'i-branch',old:'i-pkg'};
+const COL={build:'rgba(92,242,196,.16);color:var(--mint)',tree:'rgba(76,201,240,.16);color:var(--cyan)',old:'rgba(255,207,107,.16);color:var(--amber)'};
+const DATA={
+ build:{name:'构建产物',desc:'可重新生成，下次构建时自动恢复',items:[
+  ['atlas-console/src-tauri/target','Cargo · 3 天前',2.1,true],['api-gateway/.next','Next.js · 21 天前',0.9,true],['docs-site/.next','Next.js · 34 天前',0.7,true],
+  ['custodian/crates/engine/target','Cargo · 12 天前',0.8,true],['mobile-bff/target','Cargo · 60 天前',0.7,true],['playground/.next','Next.js · 90 天前',0.3,true],['…另有 8 项','合计 0.4 GB',0.4,true]]},
+ tree:{name:'闲置工作树',desc:'Agent 创建、已超过 7 天未使用、提交均已推送',items:[
+  ['claude-worktrees/fix-auth-3f2a','Claude Code · 18 天前',0.5,true],['codex-worktrees/refactor-ui','Codex · 11 天前',0.4,true],['claude-worktrees/migrate-db','Claude Code · 25 天前',0.4,true],
+  ['codex-worktrees/try-vite-7','Codex · 9 天前',0.2,true],['claude-worktrees/spike-ws','Claude Code · 40 天前',0.1,false,'有本地文件']]},
+ old:{name:'旧安装包与缓存',desc:'已被新版本取代，仍可从发布渠道获取',items:[
+  ['dist/Atlas-0.8.2.dmg','旧 Electron 映像',1.2,true],['dist/Atlas-0.8.3.dmg','旧 Electron 映像',1.2,true],['tsconfig.tsbuildinfo','编译缓存',0.1,true],['web/tsconfig.app.tsbuildinfo','编译缓存',0.1,true]]}
+};
+const PROJ=[['Atlas Console','Claude Code · Codex',3.8],['API Gateway','Claude Code',2.4],['Custodian','Codex',1.9],['Docs Site','Claude Code',1.1],['Mobile BFF','Codex',0.9]];
+let view='home',cat='build',timer,donePct=0,snap=null;
+
+function show(v){view=v;$$('.view').forEach(e=>e.classList.toggle('on',e.id==='v-'+v));
+  const nv={home:'home',scan:'home',result:'clean',clean:'clean',done:'clean',proj:'proj',guard:'guard'}[v];
+  $$('.nav').forEach(n=>n.classList.toggle('on',n.dataset.v===nv))}
+$$('.nav').forEach(n=>n.onclick=()=>{const v=n.dataset.v;show(v==='clean'?(scanned?'result':'home'):v)});
+let scanned=false;
+
+/* onboarding */
+let step=0;
+function obNext(d=1){step+=d;$$('.slide').forEach(s=>s.classList.toggle('on',+s.dataset.s===step));$$('#dots i').forEach((x,i)=>x.classList.toggle('on',i===step))}
+function finishOb(){$('#ob').classList.add('hide')}
+function tgl(b){b.querySelector('.ck').classList.toggle('on')}
+
+/* scan */
+const LOGS=['正在读取 Claude Code 会话索引…','正在检查 Codex 项目目录…','正在核对 Git 状态…','正在查找构建产物…','正在确认没有程序占用…','正在整理结果…'];
+function startScan(){show('scan');donePct=0;$('#scanTitle').textContent='正在扫描…';
+  timer=setInterval(()=>{donePct+=1.6+Math.random()*1.4;if(donePct>=100)donePct=100;
+    $('#ringP').style.strokeDashoffset=276.46*(1-donePct/100);$('#scanGB').textContent=(9.4*donePct/100).toFixed(1)+' GB';
+    $('#scanLog').textContent=LOGS[Math.min(LOGS.length-1,Math.floor(donePct/17))];
+    if(donePct>=100){clearInterval(timer);setTimeout(()=>{scanned=true;$('#navN').style.display='';buildResult();show('result')},450)}},90)}
+function stopScan(){clearInterval(timer);show('home')}
+
+/* selection */
+function sum(c){return DATA[c].items.reduce((a,i)=>a+(i[3]?i[2]:0),0)}
+function total(){return Object.keys(DATA).reduce((a,c)=>a+sum(c),0)}
+const fmt=n=>n.toFixed(1)+' GB';
+function buildResult(){$('#cB').textContent=fmt(sum('build'));$('#cT').textContent=fmt(sum('tree'));$('#cO').textContent=fmt(sum('old'));
+  $('#rTotal').textContent=fmt(Object.keys(DATA).reduce((a,c)=>a+DATA[c].items.reduce((x,i)=>x+i[2],0),0));
+  $('#runSz').textContent=fmt(total());$('#navN').textContent=fmt(total())}
+function openClean(c){cat=c;renderClean();show('clean')}
+function renderClean(){
+  $('#catList').innerHTML=Object.keys(DATA).map(c=>{const d=DATA[c];const all=d.items.every(i=>i[3]),none=d.items.every(i=>!i[3]);
+    return `<button class="row ${c===cat?'on':''}" onclick="cat='${c}';renderClean()"><div class="ico" style="background:${COL[c]}"><svg><use href="#${ICON[c]}"/></svg></div><div class="m"><b>${d.name}</b><span>${d.items.filter(i=>i[3]).length}/${d.items.length} 项</span></div><em>${fmt(sum(c))}</em></button>`}).join('');
+  const d=DATA[cat];
+  $('#itemPanel').innerHTML=`<header><h2>${d.name}</h2><p>${d.desc}</p></header>`+d.items.map((i,k)=>
+   `<button class="item" onclick="DATA['${cat}'].items[${k}][3]=!DATA['${cat}'].items[${k}][3];renderClean()"><div class="ck ${i[3]?'on':''}"></div><div class="m"><b>${i[0]}${i[4]?`<span class="tag" style="display:inline">${i[4]}</span>`:''}</b><span>${i[1]}</span></div><em>${i[2].toFixed(1)} GB</em></button>`).join('');
+  $('#selSz').textContent=fmt(total());buildResult()}
+
+/* run */
+function runClean(){snap=JSON.stringify(DATA);const n=Object.values(DATA).reduce((a,d)=>a+d.items.filter(i=>i[3]).length,0);
+  $('#dSz').textContent=fmt(total());$('#dN').textContent=n;show('done')}
+function undo(){toast('已从废纸篓恢复全部 '+$('#dN').textContent+' 项');setTimeout(()=>{show('result')},900)}
+function reset(){scanned=false;$('#navN').style.display='none';Object.assign(DATA,JSON.parse(snap||'{}'));
+  for(const c in DATA)DATA[c].items.forEach(i=>{if(i[4]==null)i[3]=true})}
+function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('on');clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove('on'),2600)}
+
+$('#projList').innerHTML=PROJ.map(p=>`<div class="item"><div class="ico" style="background:rgba(255,255,255,.1);width:36px;height:36px;border-radius:10px;display:grid;place-items:center"><svg width="18" height="18"><use href="#i-folder"/></svg></div><div class="m"><b>${p[0]}</b><span>${p[1]}</span></div><em>${fmt(p[2])}</em></div>`).join('');
+if(location.hash==='#skip'){finishOb()}
+</script>
+</body>
+</html>
