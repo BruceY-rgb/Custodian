@@ -1,13 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-<defs>
-<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#16262b"/><stop offset="1" stop-color="#0b1417"/></linearGradient>
-<linearGradient id="ring" x1="0.1" y1="0.9" x2="0.9" y2="0.1"><stop offset="0" stop-color="#5cf2c4"/><stop offset="1" stop-color="#4cc9f0"/></linearGradient>
-<radialGradient id="glow" cx="0.5" cy="0.45" r="0.6"><stop offset="0" stop-color="#5cf2c4" stop-opacity=".16"/><stop offset="1" stop-color="#5cf2c4" stop-opacity="0"/></radialGradient>
-</defs>
-<rect width="1024" height="1024" rx="228" fill="url(#bg)"/>
-<rect width="1024" height="1024" rx="228" fill="url(#glow)"/>
-<circle cx="512" cy="512" r="300" fill="none" stroke="#5cf2c4" stroke-opacity=".10" stroke-width="84"/>
-<path d="M741.8 704.8 A300 300 0 1 1 741.8 319.2" fill="none" stroke="url(#ring)" stroke-width="84" stroke-linecap="round"/>
-<circle cx="512" cy="512" r="74" fill="#ffcf6b"/>
-<circle cx="512" cy="512" r="140" fill="none" stroke="#ffcf6b" stroke-opacity=".28" stroke-width="16"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><defs>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#18292e"/><stop offset="1" stop-color="#0a1316"/></linearGradient>
+<linearGradient id="g" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#5cf2c4"/><stop offset="1" stop-color="#4cc9f0"/></linearGradient>
+<linearGradient id="a" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#ffb84d"/><stop offset="1" stop-color="#ffe08a"/></linearGradient>
+</defs><rect width="1024" height="1024" rx="228" fill="url(#bg)"/><g transform="translate(560 430) rotate(32)">
+<rect x="-30" y="-400" width="60" height="330" rx="30" fill="url(#a)"/>
+<rect x="-100" y="-96" width="200" height="74" rx="26" fill="#ffcf6b"/>
+<path d="M-100 -4 H100 L170 300 Q0 360 -170 300Z" fill="url(#g)"/>
+</g>
+<path d="M385 515 L468 585 L385 655" fill="none" stroke="#0c171a" stroke-width="44" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M505 665 H565" stroke="#0c171a" stroke-width="44" stroke-linecap="round"/>
+<path d="M190 850 H520" stroke="#5cf2c4" stroke-opacity=".28" stroke-width="32" stroke-linecap="round"/>
+<path d="M580 850 H680" stroke="#ffcf6b" stroke-width="32" stroke-linecap="round"/><path d="M215 228 Q215 320 307 320 Q215 320 215 412 Q215 320 123 320 Q215 320 215 228Z" fill="url(#a)"/><path d="M135 480 Q135 520 175 520 Q135 520 135 560 Q135 520 95 520 Q135 520 135 480Z" fill="url(#a)"/><path d="M850 704 Q850 760 906 760 Q850 760 850 816 Q850 760 794 760 Q850 760 850 704Z" fill="url(#a)"/></svg>
