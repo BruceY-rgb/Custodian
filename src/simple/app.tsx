@@ -10,10 +10,11 @@ type Phase = 'home' | 'scanning' | 'result' | 'done'
 
 const GROUPS = [
   { key: 'build', name: '构建产物', icon: 'i-box', tone: 'mint', kinds: ['构建产物'], desc: '由构建工具生成，代码不受影响。下次构建会自动重新生成。', short: 'Cargo target、.next 等可重新生成的文件' },
+  { key: 'deps', name: '依赖目录', icon: 'i-pkg', tone: 'amber', kinds: ['依赖目录'], desc: 'npm 安装的 node_modules，锁文件已提交且与安装内容一致、超过 7 天未用。移入废纸篓，需要时 npm ci 重装（要联网）。', short: '可由锁文件重新安装的 node_modules' },
   { key: 'tree', name: '闲置工作树', icon: 'i-branch', tone: 'cyan', kinds: ['闲置工作树'], desc: 'Agent 创建、超过 7 天未用、没有改动且提交都已推送。由你勾选。', short: '超过 7 天未用、没有未提交改动的 Agent 副本' },
   { key: 'old', name: '旧安装包与缓存', icon: 'i-pkg', tone: 'amber', kinds: ['旧安装包', '编译缓存'], desc: '已被新版本取代的安装包和可重新创建的编译缓存。', short: '已被新版本取代的安装包、编译缓存' },
 ] as const
-const groupOf = (i: Item) => GROUPS.find((g) => (g.kinds as readonly string[]).includes(i.kind)) ?? GROUPS[2]
+const groupOf = (i: Item) => GROUPS.find((g) => (g.kinds as readonly string[]).includes(i.kind)) ?? GROUPS.find((g) => g.key === 'old')!
 const key = 'custodian.onboarded'
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 

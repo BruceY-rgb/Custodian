@@ -39,6 +39,11 @@ fn main() {
     for (k, n) in why {
         println!("retained {n}x {k}");
     }
+    if std::env::var_os("RECS_LIST").is_some() {
+        for it in plan["items"].as_array().into_iter().flatten() {
+            println!("OFFER {} | {} | {} MiB | idle {} | {}", it["kind"], it["root"], it["bytes"].as_u64().unwrap_or(0) >> 20, it["idleDays"], it["path"]);
+        }
+    }
     let observed = plan["observed"].as_array().map_or(0, Vec::len);
     let mut ok = std::collections::BTreeMap::<String, u64>::new();
     for it in plan["observed"].as_array().into_iter().flatten() {
