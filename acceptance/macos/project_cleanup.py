@@ -163,11 +163,12 @@ def fixture(base, recommend, mixed=False):
 
 
 def exercise(work):
-    recommend = any(flag in sys.argv for flag in ("--recommend", "--mixed", "--recheck"))
+    simple = "--simple" in sys.argv
+    recommend = simple or any(flag in sys.argv for flag in ("--recommend", "--mixed", "--recheck"))
     result = []
     mode = "move"
     nonce = uuid.uuid4().hex
-    driver = Path(__file__).with_suffix(".js").read_bytes()
+    driver = Path(__file__).with_name("simple_cleanup.js" if simple else "project_cleanup.js").read_bytes()
 
     class Endpoint(BaseHTTPRequestHandler):
         def log_message(self, *unused):
@@ -177,13 +178,22 @@ def exercise(work):
             if self.path in ("/", "/index.html"):
                 content = (DIST / "index.html").read_bytes().replace(
                     b"</body>", b'<script defer src="/case.js"></script></body>')
+                if not simple:
+                    # Select the workbench before the app module runs. Its CSS
+                    # must also be available to the compact viewport check.
+                    css = next((DIST / "assets").glob("main-*.css")).name
+                    head = f'<head><script src="/route.js"></script><link rel="stylesheet" href="/assets/{css}">'
+                    content = content.replace(b"<head>", head.encode())
                 kind = "text/html"
+            elif self.path == "/route.js":
+                content = b"location.hash='legacy';"
+                kind = "application/javascript"
             elif self.path == "/case.js":
                 config = dict(mode=mode, root=str(project), nonce=nonce, run=env["CUSTODIAN_RUN_ID"],
                               targets=[str(p) for p in eligible], ports=ports)
                 content = ("const qa="+json.dumps(config)+";\n").encode()+driver
                 kind = "application/javascript"
-            elif self.path in ("/agents/codex.png", "/agents/claude.svg"):
+            elif self.path in ("/logo.png", "/agents/gemini.png", "/agents/codex.png", "/agents/claude.svg"):
                 content = (DIST / self.path[1:]).read_bytes()
                 kind = "image/png" if self.path.endswith(".png") else "image/svg+xml"
             elif self.path in assets:
@@ -241,13 +251,16 @@ def exercise(work):
     assets = {"/assets/"+p.name:p for p in (DIST/"assets").iterdir() if p.suffix in (".js",".css")}
     with ThreadingHTTPServer(("127.0.0.1",0), Endpoint) as server:
         threading.Thread(target=server.serve_forever,daemon=True).start()
-        cfg = dict(identifier="local.custodian.projectqa", build=dict(devUrl=f"http://127.0.0.1:{server.server_port}"))
+        identifier = "local.custodian.simpleqa" if simple else "local.custodian.projectqa"
+        cfg = dict(identifier=identifier, build=dict(devUrl=f"http://127.0.0.1:{server.server_port}"))
         build_env = dict(os.environ, TAURI_CONFIG=json.dumps(cfg))
         subprocess.run(["cargo","build","--release","--offline","--locked","--no-default-features",
             "--manifest-path","src-tauri/Cargo.toml"],env=build_env,cwd=ROOT,check=True)
         binary = Path(build_env.get("CARGO_TARGET_DIR",ROOT/"src-tauri/target"))/"release/custodian"
         stages=[("move","moved"),("conflict","blocked"),("restore","restored")]
-        if recommend:
+        if simple:
+            stages = [("recommend", "recovered"), ("exclude", "recovered")]
+        elif recommend:
             stages = [("mixed", "recovered"), ("category", "recovered")]
             if "--mixed" not in sys.argv:
                 stages = [("recommend", "recovered"), ("exclude", "recovered")] + stages
@@ -313,7 +326,7 @@ def exercise(work):
                 if mode=="restore":
                     check(digest(old)==original, "restored digest mismatch")
                 if mode in ("watch","revoke","service"):
-                    locations=[p/"Library/Application Support/local.custodian.projectqa/runs"/env["CUSTODIAN_RUN_ID"] for p in [base,Path.home()]]
+                    locations=[p/"Library/Application Support"/identifier/"runs"/env["CUSTODIAN_RUN_ID"] for p in [base,Path.home()]]
                     db=next(p for p in locations if (p/"custodian.sqlite3").is_file())
                 if mode=="revoke":
                     with sqlite3.connect((db/"custodian.sqlite3").as_uri()+"?mode=ro",uri=True) as conn:

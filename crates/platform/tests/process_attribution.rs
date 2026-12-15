@@ -1,5 +1,5 @@
 //! Process attribution edge cases against real processes: identity guard, detached and exited children.
-//! Fixture agents are re-signed copies of /bin/sleep named `claude`; no real agent is touched.
+//! Fixture agents are locally compiled sleepers named `claude`; no real agent is touched.
 #![cfg(target_os = "macos")]
 use custodian_engine::Platform;
 use custodian_platform::NativePlatform;
@@ -13,8 +13,11 @@ fn fixture(dir: &Path, name: &str) -> PathBuf {
     let folder = dir.join(name);
     std::fs::create_dir_all(&folder).unwrap();
     let exe = folder.join("claude");
-    std::fs::copy("/bin/sleep", &exe).unwrap();
-    assert!(Command::new("codesign").args(["-s", "-", "-f"]).arg(&exe).output().unwrap().status.success());
+    // Use the native toolchain just like the footprint fixture. A relocated
+    // system binary is not a reliable executable on every macOS runner.
+    let source = folder.join("sleeper.c");
+    std::fs::write(&source, "#include <unistd.h>\nint main(void) { sleep(30); return 0; }\n").unwrap();
+    assert!(Command::new("cc").arg(source).arg("-o").arg(&exe).status().unwrap().success());
     exe
 }
 fn temp() -> PathBuf {
@@ -32,7 +35,7 @@ fn find(pid: u32) -> Option<custodian_engine::ProcessReading> {
 #[test]
 fn a_pid_with_a_different_start_time_is_refused() {
     let dir = temp();
-    let mut child: Child = Command::new(fixture(&dir, "a")).arg("30").spawn().unwrap();
+    let mut child: Child = Command::new(fixture(&dir, "a")).spawn().unwrap();
     std::thread::sleep(Duration::from_millis(300));
     let r = find(child.id()).expect("fixture agent is sampled");
     let started = r.started_micros.expect("start time is recorded");
@@ -54,7 +57,9 @@ fn a_detached_child_is_still_attributed_once_and_disappears_when_it_exits() {
     // The shell exits at once, so the agent is reparented to launchd (detached from its launcher).
     let out = Command::new("/bin/sh")
         .arg("-c")
-        .arg(format!("'{}' 30 >/dev/null 2>&1 & echo $!", exe.display()))
+        .arg("\"$1\" >/dev/null 2>&1 & echo $!")
+        .arg("fixture")
+        .arg(exe)
         .output()
         .unwrap();
     let pid: u32 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
@@ -71,7 +76,7 @@ fn a_detached_child_is_still_attributed_once_and_disappears_when_it_exits() {
 #[test]
 fn two_concurrent_agents_are_two_readings_not_one_shared_session() {
     let dir = temp();
-    let mut kids: Vec<Child> = ["c", "d"].iter().map(|n| Command::new(fixture(&dir, n)).arg("30").spawn().unwrap()).collect();
+    let mut kids: Vec<Child> = ["c", "d"].iter().map(|n| Command::new(fixture(&dir, n)).spawn().unwrap()).collect();
     std::thread::sleep(Duration::from_millis(300));
     let seen = readings();
     let pids: Vec<u32> = kids.iter().map(Child::id).collect();

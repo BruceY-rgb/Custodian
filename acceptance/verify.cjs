@@ -17,6 +17,7 @@ function run(cmd, ...args) {
 run(process.execPath, process.env.npm_execpath, 'run', 'build')
 run(process.execPath, '--test', 'acceptance/model.test.cjs')
 run(process.execPath, '--check', 'acceptance/macos/project_cleanup.js')
+run(process.execPath, '--check', 'acceptance/macos/simple_cleanup.js')
 for (const dir of [
   'crates/engine',
   'crates/platform',
@@ -27,6 +28,7 @@ for (const dir of [
   run('cargo', 'test', '--locked', '--manifest-path', dir + '/Cargo.toml')
 }
 if (native) {
+  run('/usr/bin/python3', '-B', 'acceptance/macos/project_cleanup.py', '--simple')
   run(
     '/usr/bin/python3',
     '-B',
