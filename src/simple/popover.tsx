@@ -40,11 +40,16 @@ function useCount(target: number, ms = 800) {
   }, [target, ms])
   return v
 }
+const AGENT_ART: Record<string, [string, string]> = {
+  Codex: ['codex', '/agents/codex.png'],
+  'Claude Code': ['claude', '/agents/claude.svg'],
+  'Gemini CLI': ['gemini', '/agents/gemini.png'],
+}
 function Agent({ name, size }: { name: string; size: number }) {
-  const codex = name === 'Codex'
+  const [cls, src] = AGENT_ART[name] ?? AGENT_ART['Claude Code']
   return (
-    <span className={'agent ' + (codex ? 'codex' : 'claude')} style={{ width: size, height: size }}>
-      <img alt="" src={codex ? '/agents/codex.png' : '/agents/claude.svg'} draggable={false} />
+    <span className={'agent ' + cls} style={{ width: size, height: size }}>
+      <img alt="" src={src} draggable={false} />
     </span>
   )
 }
@@ -193,11 +198,11 @@ function Popover() {
       <div className="grain" aria-hidden="true" />
       <div className="pop-in">
         <header className="ph">
-          <div>
+          <img className="brand" alt="Custodian" src="/logo.png" width={46} height={46} draggable={false} />
+          <div className="ph-t">
             <h1>AI 开发空间：<span className={'st ' + tone}>{headline[0]}</span></h1>
             <p>{headline[1]}</p>
           </div>
-          <div className="duo" aria-hidden="true"><Agent name="Claude Code" size={38} /><Agent name="Codex" size={38} /></div>
         </header>
 
         {/* 1. The one thing worth acting on */}

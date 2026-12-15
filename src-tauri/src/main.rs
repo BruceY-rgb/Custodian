@@ -151,6 +151,16 @@ enum Request {
 // Synchronous command keeps AppKit's modal panel on the UI thread.
 // Menu-bar popover. It is created on first use, hidden on blur, and destroyed
 // with the workbench so closing the workbench still lets the app exit.
+fn tray_icon(app: &tauri::App) -> std::result::Result<tauri::image::Image<'static>, Box<dyn std::error::Error>> {
+    if cfg!(target_os = "macos") {
+        Ok(tauri::image::Image::new_owned(include_bytes!("../icons/tray.rgba").to_vec(), 44, 44))
+    } else {
+        // A black template silhouette would vanish on a dark Windows taskbar.
+        let icon = app.default_window_icon().ok_or("应用图标缺失")?;
+        Ok(tauri::image::Image::new_owned(icon.rgba().to_vec(), icon.width(), icon.height()))
+    }
+}
+
 const POPOVER: &str = "popover";
 const POPOVER_WIDTH: f64 = 404.0;
 static POPOVER_HIDDEN_AT: AtomicU64 = AtomicU64::new(0);
@@ -472,7 +482,10 @@ fn main() {
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .tooltip("Custodian")
-                .icon(app.default_window_icon().ok_or("应用图标缺失")?.clone())
+                // A monochrome silhouette: as a template image macOS tints it for light, dark
+                // and highlighted menu bars. The colourful app icon is unreadable at 22pt.
+                .icon(tray_icon(app)?)
+                .icon_as_template(cfg!(target_os = "macos"))
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "open" => show(app),
                     "pause" => {

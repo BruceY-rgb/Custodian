@@ -130,7 +130,7 @@ function Onboarding({ sources, scope, setScope, done }: { sources: { name: strin
         <div className="slide on">
           <div className="hero">
             <Agent name="Claude Code" size={64} ring />
-            <div className="logo"><svg viewBox="0 0 24 24" fill="none" strokeWidth="1.8" strokeLinecap="round"><use href="#i-broom" /></svg></div>
+            <img className="logo-img" alt="Custodian" src="/logo.png" width={92} height={92} draggable={false} />
             <Agent name="Codex" size={64} ring />
           </div>
           <h1>让 AI 开发不再吃掉你的磁盘</h1>
