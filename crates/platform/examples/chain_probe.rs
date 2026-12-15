@@ -1,5 +1,5 @@
 //! Times the real chain: session history scan -> process sample -> store, plus the 5 s snapshot path.
-//! usage: chain_probe [iterations]  (uses a throwaway database; reads the real session roots read-only)
+//! usage: chain_probe [iterations] [scope,comma,separated]  (uses a throwaway database; reads the real session roots read-only)
 use custodian_engine::Engine;
 use custodian_platform::NativePlatform;
 use sha2::{Digest, Sha256};
@@ -14,6 +14,10 @@ fn cpu_micros() -> u64 {
 
 fn main() {
     let n: usize = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(5);
+    let scope: Vec<String> = std::env::args()
+        .nth(2)
+        .map(|s| s.split(',').map(str::to_owned).collect())
+        .unwrap_or_else(|| vec!["Codex".into(), "Claude Code".into()]);
     let dir = std::env::temp_dir().join(format!("custodian-chain-{}", std::process::id()));
     let mut e = Engine::open(&dir, Arc::new(NativePlatform::default())).unwrap();
     for i in 0..n {
@@ -21,7 +25,7 @@ fn main() {
         let (t0, c0) = (Instant::now(), cpu_micros());
         let w = e
             .scan_workspace_checked(
-                vec!["Codex".into(), "Claude Code".into()],
+                scope.clone(),
                 &|| Ok(()),
                 &|v| {
                     if v["stage"] == "processes" {

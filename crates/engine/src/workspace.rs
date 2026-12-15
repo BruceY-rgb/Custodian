@@ -10,10 +10,12 @@ fn source_dirs() -> Vec<(&'static str, PathBuf)> {
     let claude = std::env::var_os("CLAUDE_CONFIG_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".claude"));
-    vec![
+    let mut dirs = vec![
         ("Codex", codex.join("sessions")),
         ("Claude Code", claude.join("projects")),
-    ]
+    ];
+    dirs.extend(gemini::root().map(|root| (gemini::SOURCE, root)));
+    dirs
 }
 
 fn link(meta: &fs::Metadata) -> bool {
@@ -50,6 +52,9 @@ fn metadata_row(
     compressed: bool,
     index: &mut session_metadata::Index,
 ) -> Result<Value, &'static str> {
+    if source == gemini::SOURCE {
+        return gemini::row(path, stem);
+    }
     let file_id = if source == "Codex" {
         stem.get(stem.len().saturating_sub(36)..)
     } else {
@@ -146,7 +151,7 @@ fn history(source: &str, root: &Path) -> PResult<(Vec<Value>, Vec<Value>, usize)
 }
 
 // `tick` sees the number of records read so far and may stop the scan.
-fn history_checked(
+pub(super) fn history_checked(
     source: &str,
     root: &Path,
     tick: &dyn Fn(usize) -> PResult<()>,
@@ -205,7 +210,11 @@ fn history_checked(
                 continue;
             }
             if meta.is_dir() {
-                if source == "Codex" || path.parent() == Some(root) {
+                if source == gemini::SOURCE {
+                    if gemini::descend(root, &path) {
+                        dirs.push(path);
+                    }
+                } else if source == "Codex" || path.parent() == Some(root) {
                     dirs.push(path);
                 }
                 continue;
@@ -215,11 +224,18 @@ fn history_checked(
             };
             let compressed = source == "Codex" && name.ends_with(".jsonl.zst");
             let suffix = if compressed { ".jsonl.zst" } else { ".jsonl" };
-            let Some(stem) = name.strip_suffix(suffix) else {
+            let stem = if source == gemini::SOURCE {
+                gemini::record_stem(name)
+            } else {
+                name.strip_suffix(suffix)
+            };
+            let Some(stem) = stem else {
                 continue;
             };
             if !meta.is_file()
-                || if source == "Codex" {
+                || if source == gemini::SOURCE {
+                    false
+                } else if source == "Codex" {
                     !stem.starts_with("rollout-")
                 } else {
                     Uuid::parse_str(stem).is_err()
@@ -294,7 +310,13 @@ fn history_checked(
                 "{source}/{profile_key}/{}",
                 row["nativeId"].as_str().unwrap()
             ));
-            row["storage"] = json!(if compressed { "jsonl.zst" } else { "jsonl" });
+            row["storage"] = json!(if compressed {
+                "jsonl.zst"
+            } else if source == gemini::SOURCE {
+                "json"
+            } else {
+                "jsonl"
+            });
             row["archived"] = json!(!path.starts_with(root));
             row["source"] = json!(source);
             row["path"] = json!(path);

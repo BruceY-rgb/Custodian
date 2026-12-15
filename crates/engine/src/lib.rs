@@ -1,6 +1,7 @@
 //! Custodian's local M1 execution journal. The IPC boundary accepts opaque IDs only.
 #[cfg(unix)]
 mod checkouts;
+mod gemini;
 mod history_actions;
 mod project;
 #[cfg(target_os = "macos")]

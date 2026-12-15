@@ -396,6 +396,9 @@ impl Engine {
         Ok((row, root))
     }
     fn history_target(&self, row: &Value, session_root: &Path) -> PResult<Target> {
+        if row["source"] == "Gemini CLI" {
+            return Err("Gemini CLI 的记录仅支持查看，未验证原生删除或归档".into());
+        }
         if row["source"] != "Codex" {
             return Err("Claude Code 2.1.212 的隔离试验验证了保留 transcript 和恢复上下文；尚未验证单份原生删除或可恢复归档".into());
         }
