@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs><mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024"><rect width="1024" height="1024" fill="#fff"/>
+<path d="M430 575 L520 650 L430 725" fill="none" stroke="#000" stroke-width="62" stroke-linecap="round" stroke-linejoin="round"/></mask></defs>
+<g mask="url(#m)"><g transform="translate(610 470) rotate(32)" fill="#000">
+<rect x="-46" y="-430" width="92" height="340" rx="46"/>
+<rect x="-132" y="-112" width="264" height="96" rx="34"/>
+<path d="M-132 8 H132 L228 380 Q0 460 -228 380Z"/>
+</g></g>
+<path d="M210 90 Q210 270 210 270 Q390 270 390 270 Q210 270 210 450 Q210 270 30 270 Q210 270 210 90Z" fill="#000"/>
+</svg>

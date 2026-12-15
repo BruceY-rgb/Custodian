@@ -129,3 +129,5 @@ button:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
 .item.rcpt em.s{color:var(--mint)}
 .logo svg,.check svg{color:#04231f}
 .nav:disabled{cursor:default}
+
+.logo-img{display:block;border-radius:22px;margin-bottom:26px;box-shadow:0 20px 50px rgba(76,201,240,.28)}
