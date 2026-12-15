@@ -724,6 +724,41 @@ mod inventory {
         }
     }
 
+    #[cfg(test)]
+    mod meter_tests {
+        use super::*;
+        fn tree(files: usize) -> PathBuf {
+            let dir = std::env::temp_dir().canonicalize().unwrap().join(id());
+            fs::create_dir_all(&dir).unwrap();
+            for n in 0..files {
+                fs::write(dir.join(format!("f{n}")), vec![1u8; 4096]).unwrap();
+            }
+            dir
+        }
+        fn meter(dir: &Path, remaining: usize) -> Meter<'static> {
+            Meter {
+                check: &|| Ok(()),
+                dev: dir.symlink_metadata().unwrap().dev(),
+                seen: HashSet::new(),
+                remaining,
+                skipped: 0,
+                links: 0,
+            }
+        }
+        #[test]
+        fn a_complete_walk_is_exact_and_a_capped_walk_is_a_flagged_lower_bound() {
+            let dir = tree(20);
+            let mut whole = meter(&dir, 1000);
+            let full = whole.size(&dir, 0);
+            assert!(full >= 20 * 4096 && whole.skipped == 0);
+            let mut capped = meter(&dir, 6);
+            let part = capped.size(&dir, 0);
+            assert!(part < full, "capped {part} vs full {full}");
+            assert!(capped.skipped > 0, "a truncated walk must be flagged");
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
     pub(super) fn scan(
         platform: &dyn Platform,
         root: &Path,
@@ -850,7 +885,9 @@ mod inventory {
         check()?;
         selection.inventory = id();
         Ok(
-            json!({"id":selection.inventory,"root":root,"items":items,"warnings":warnings,"bytes":total}),
+            json!({"id":selection.inventory,"root":root,"items":items,"warnings":warnings,"bytes":total,
+                // A capped or unreadable walk undercounts: `bytes` is then only a lower bound.
+                "partial":meter.skipped > 0}),
         )
     }
 }

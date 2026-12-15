@@ -36,6 +36,8 @@ export function refreshed(rows: ProjectReceipt[], latest: ProjectReceipt[]) {
 type Preview = { id: string; bytes: number; items: Item[] }
 type Inventory = Preview & {
   root: string
+  /** True when the walk was capped or unreadable, so bytes is a lower bound. */
+  partial?: boolean
   warnings: string[]
   checkouts?: { path: string; branch?: string | null; reason: string }[]
   checkoutIssue?: string
@@ -512,7 +514,7 @@ export function ProjectCleanup({
           <div className="pc-heading">
             <div>
               <h2>
-                已测磁盘占用 {bytes(inventory.bytes)} · {items.length} 项
+                已测磁盘占用 {inventory.partial ? '至少 ' : ''}{bytes(inventory.bytes)}{inventory.partial ? '（盘点不完整）' : ''} · {items.length} 项
               </h2>
               <code>{inventory.root}</code>
             </div>

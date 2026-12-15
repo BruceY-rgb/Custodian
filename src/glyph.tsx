@@ -126,6 +126,12 @@ export function Glyph({ name }: { name: keyof typeof shapes }) {
     </svg>
   )
 }
+/** One entry per supported agent; the files live in public/agents (see SOURCES.md). */
+const AGENT_LOGOS: Record<string, { glyph: string; src: string }> = {
+  Codex: { glyph: 'codex', src: '/agents/codex.png' },
+  'Claude Code': { glyph: 'claude', src: '/agents/claude.svg' },
+  'Gemini CLI': { glyph: 'gemini', src: '/agents/gemini.png' },
+}
 export function SourceMark({
   name,
   small = false,
@@ -133,8 +139,7 @@ export function SourceMark({
   name: string
   small?: boolean
 }) {
-  const glyph =
-    name === 'Codex' ? 'codex' : name === 'Claude Code' ? 'claude' : 'folder'
+  const glyph = AGENT_LOGOS[name] ? AGENT_LOGOS[name].glyph : 'folder'
   return (
     <span className={(small ? 'agentlogo ' : 'appmark ') + glyph}>
       {glyph === 'folder' ? (
@@ -143,7 +148,7 @@ export function SourceMark({
         <img
           className="customlogo"
           alt=""
-          src={glyph === 'codex' ? '/agents/codex.png' : '/agents/claude.svg'}
+          src={AGENT_LOGOS[name].src}
         />
       )}
     </span>
