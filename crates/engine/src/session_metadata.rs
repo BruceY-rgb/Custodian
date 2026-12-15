@@ -198,7 +198,221 @@ mod tests {
 }
 
 // Compare local refs only. A missing remote HEAD or shallow history leaves the result unknown.
-pub(super) fn branch_evidence(root: &Path, branch: &str) -> Value {
+// One listing per repository answers every branch; only an open branch needs an ancestry check.
+#[derive(Default)]
+pub(super) struct Repos {
+    map: HashMap<PathBuf, Option<Refs>>,
+    /// git processes started, so a test can pin the cost.
+    pub(super) spawns: usize,
+}
+
+struct Refs {
+    origin_head: Option<String>,
+    oids: HashMap<String, String>,
+    shallow: Option<bool>,
+}
+
+fn git(root: &Path, args: &[&str]) -> Option<std::process::Output> {
+    std::process::Command::new("git")
+        .arg("--no-optional-locks")
+        .arg("--no-replace-objects")
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env("GIT_ALLOW_PROTOCOL", "")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .ok()
+}
+
+fn read(repos: &mut Repos, root: &Path, args: &[&str]) -> Option<String> {
+    repos.spawns += 1;
+    git(root, args)
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|v| v.trim().to_owned())
+}
+
+fn list_refs(repos: &mut Repos, root: &Path) -> Option<Refs> {
+    let listing = read(
+        repos,
+        root,
+        &["for-each-ref", "--format=%(refname) %(objectname) %(symref)", "refs/heads", "refs/remotes/origin"],
+    )?;
+    let mut refs = Refs { origin_head: None, oids: HashMap::new(), shallow: None };
+    for line in listing.lines() {
+        let mut part = line.split(' ');
+        let (Some(name), Some(oid)) = (part.next(), part.next()) else {
+            continue;
+        };
+        match part.next().filter(|s| !s.is_empty()) {
+            Some(target) if name == "refs/remotes/origin/HEAD" => {
+                refs.origin_head = Some(target.to_owned())
+            }
+            Some(_) => {}
+            None => {
+                refs.oids.insert(name.to_owned(), oid.to_owned());
+            }
+        }
+    }
+    Some(refs)
+}
+
+fn shallow(repos: &mut Repos, root: &Path) -> Option<bool> {
+    if let Some(known) = repos.map.get(root)?.as_ref()?.shallow {
+        return Some(known);
+    }
+    let answer = read(repos, root, &["rev-parse", "--is-shallow-repository"]).map(|v| v != "false");
+    repos.map.get_mut(root)?.as_mut()?.shallow = answer;
+    answer
+}
+
+pub(super) fn branch_evidence(root: &Path, branch: &str, repos: &mut Repos) -> Value {
+    if !root.is_absolute() || !root.join(".git").exists() || branch.is_empty() {
+        return Value::Null;
+    }
+    if !repos.map.contains_key(root) {
+        let listed = list_refs(repos, root);
+        repos.map.insert(root.to_owned(), listed);
+    }
+    let local = format!("refs/heads/{branch}");
+    let Some(refs) = repos.map.get(root).and_then(Option::as_ref) else {
+        return Value::Null;
+    };
+    // Anything the listing shows is a valid ref name; only an unlisted name needs git's own check.
+    let listed = refs.oids.contains_key(&local);
+    let target = refs.origin_head.clone();
+    let head = refs.oids.get(&local).cloned();
+    if !listed && read(repos, root, &["check-ref-format", &local]).is_none() {
+        return Value::Null;
+    }
+    let Some(target) = target else {
+        return Value::Null;
+    };
+    if target.strip_prefix("refs/remotes/origin/") == Some(branch) {
+        return json!({"target":target,"state":"base"});
+    }
+    let refs = repos.map.get(root).and_then(Option::as_ref).unwrap();
+    let base = if target.starts_with("refs/remotes/origin/") {
+        refs.oids.get(&target).cloned()
+    } else {
+        None
+    };
+    let (head, base) = match (head, base) {
+        (Some(h), Some(b)) => (h, b),
+        // A target outside the listed namespaces is rare; ask git exactly as before.
+        (h, None) if !target.starts_with("refs/remotes/origin/") => {
+            let h = h.or_else(|| read(repos, root, &["rev-parse", "--verify", &local]));
+            match (h, read(repos, root, &["rev-parse", "--verify", &target])) {
+                (Some(h), Some(b)) => (h, b),
+                _ => return Value::Null,
+            }
+        }
+        _ => return Value::Null,
+    };
+    let code = if head == base {
+        Some(0)
+    } else {
+        repos.spawns += 1;
+        git(root, &["merge-base", "--is-ancestor", &head, &base]).and_then(|o| o.status.code())
+    };
+    let state = match code {
+        Some(0) => "merged",
+        Some(1) if shallow(repos, root) == Some(false) => "open",
+        _ => "unknown",
+    };
+    json!({"target":target,"head":head,"base":base,"state":state})
+}
+
+#[cfg(test)]
+mod branch_tests {
+    use super::*;
+    use std::process::Command;
+
+    fn sh(dir: &Path, args: &[&str]) {
+        let ok = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap()
+            .status
+            .success();
+        assert!(ok, "git {args:?}");
+    }
+    fn repo() -> PathBuf {
+        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        fs::create_dir(&dir).unwrap();
+        sh(&dir, &["init", "-q", "-b", "main"]);
+        sh(&dir, &["commit", "-q", "--allow-empty", "-m", "a"]);
+        sh(&dir, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        sh(&dir, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+        sh(&dir, &["branch", "same"]); // equals origin/main -> merged
+        sh(&dir, &["checkout", "-q", "-b", "ahead"]);
+        sh(&dir, &["commit", "-q", "--allow-empty", "-m", "b"]); // not in origin/main -> open
+        sh(&dir, &["checkout", "-q", "main"]);
+        sh(&dir, &["commit", "-q", "--allow-empty", "-m", "c"]);
+        sh(&dir, &["update-ref", "refs/remotes/origin/main", "HEAD"]); // `same` is now behind -> merged
+        sh(&dir, &["branch", "feature/with-slash"]);
+        dir
+    }
+
+    #[test]
+    fn matches_the_per_branch_reference_for_every_ref_state() {
+        let dir = repo();
+        let mut repos = Repos::default();
+        for branch in [
+            "main", "same", "ahead", "feature/with-slash", "missing", "bad..name", "", "-x", "refs/heads/same", "HEAD",
+        ] {
+            assert_eq!(
+                branch_evidence(&dir, branch, &mut repos),
+                reference_branch_evidence(&dir, branch),
+                "branch {branch:?}"
+            );
+        }
+        let states: Vec<_> = ["main", "same", "ahead", "missing"]
+            .iter()
+            .map(|b| branch_evidence(&dir, b, &mut repos)["state"].clone())
+            .collect();
+        assert_eq!(states, [json!("base"), json!("merged"), json!("open"), Value::Null]);
+        // A repository without origin/HEAD and a plain directory stay unknown.
+        sh(&dir, &["update-ref", "-d", "refs/remotes/origin/HEAD"]);
+        let mut fresh = Repos::default();
+        assert_eq!(branch_evidence(&dir, "same", &mut fresh), reference_branch_evidence(&dir, "same"));
+        assert!(branch_evidence(&dir, "same", &mut fresh).is_null());
+        let plain = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        fs::create_dir(&plain).unwrap();
+        assert!(branch_evidence(&plain, "main", &mut Repos::default()).is_null());
+        fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(plain).unwrap();
+    }
+
+    #[test]
+    fn a_repository_costs_one_listing_however_many_branches_ask() {
+        let dir = repo();
+        let mut repos = Repos::default();
+        for branch in ["main", "same", "ahead", "feature/with-slash"] {
+            branch_evidence(&dir, branch, &mut repos);
+        }
+        // 1 listing + 1 merge-base each for `same` (behind) and `ahead` + 1 shallow check; `main` and the
+        // slash branch (equal to origin/main) need none. The old code spent about 5 per branch.
+        assert!(repos.spawns <= 4, "spawned {} git processes", repos.spawns);
+        let before = repos.spawns;
+        for branch in ["same", "ahead", "main"] {
+            branch_evidence(&dir, branch, &mut repos);
+        }
+        assert_eq!(repos.spawns, before + 2, "only the two ancestry checks repeat");
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+// Compare local refs only. A missing remote HEAD or shallow history leaves the result unknown.
+fn reference_branch_evidence(root: &Path, branch: &str) -> Value {
     if !root.is_absolute() || !root.join(".git").exists() || branch.is_empty() {
         return Value::Null;
     }

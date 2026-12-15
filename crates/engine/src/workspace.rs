@@ -162,6 +162,7 @@ fn history_checked(
     };
     let mut uncertain_ids = HashSet::new();
     let mut branches = std::collections::HashMap::new();
+    let mut repos = session_metadata::Repos::default();
     let mut projects = std::collections::HashMap::new();
     let mut dirs = vec![root.to_owned()];
     let mut skipped = 0;
@@ -272,7 +273,7 @@ fn history_checked(
                         let key = (project.clone(), branch.to_owned());
                         row["git"] = branches
                             .entry(key)
-                            .or_insert_with(|| session_metadata::branch_evidence(project, branch))
+                            .or_insert_with(|| session_metadata::branch_evidence(project, branch, &mut repos))
                             .clone();
                     }
                 }
