@@ -14,6 +14,7 @@ const SETTLE: i64 = 10 * 60_000;
 const MAX_ENTRIES: usize = 400_000;
 pub(super) const BUILD: &str = "构建产物";
 pub(super) const WORKTREE: &str = "闲置工作树";
+pub(super) const DEPENDENCIES: &str = "依赖目录";
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub(super) struct Folder {
@@ -23,6 +24,9 @@ pub(super) struct Folder {
     /// Set when the folder belongs to a linked worktree.
     registration: Option<PathBuf>,
     head: Option<String>,
+    /// A package-manager `node_modules` folder (older receipts lack the field).
+    #[serde(default)]
+    dependency: bool,
 }
 
 pub(super) struct Found {
@@ -34,7 +38,16 @@ pub(super) struct Found {
 pub(super) struct Usage {
     open: Vec<PathBuf>,
     servers: Vec<PathBuf>,
+    /// Working directories of JavaScript tooling, which may be about to read `node_modules`.
+    tooling: Vec<PathBuf>,
+    /// Command lines of JavaScript tooling; a server started elsewhere can still serve this project.
+    commands: Vec<String>,
 }
+
+const TOOLING: [&str; 14] = [
+    "node", "npm", "npx", "pnpm", "yarn", "bun", "deno", "tsx", "vite", "next", "esbuild",
+    "nodemon", "jest", "vitest",
+];
 
 impl Usage {
     pub(super) fn sample() -> PResult<Self> {
@@ -48,14 +61,20 @@ impl Usage {
         if !text.lines().any(|l| l == own) {
             return Err("无法核实文件是否正在使用".into());
         }
-        Ok(Self::parse(&text))
+        let mut usage = Self::parse(&text);
+        let ps = Command::new("/bin/ps").args(["-axo", "command="]).output().map_err(err)?;
+        usage.commands = String::from_utf8_lossy(&ps.stdout).lines().map(str::to_owned).collect();
+        Ok(usage)
     }
     fn parse(text: &str) -> Self {
-        let (mut open, mut servers) = (vec![], vec![]);
+        let (mut open, mut servers, mut tooling) = (vec![], vec![], vec![]);
         let (mut command, mut cwd, mut listening) = (String::new(), None, false);
         let mut descriptor = "";
         let mut finish = |command: &str, cwd: &mut Option<PathBuf>, listening: &mut bool| {
             let cwd = cwd.take();
+            if TOOLING.iter().any(|t| command == *t || command.starts_with(&format!("{t} "))) {
+                tooling.extend(cwd.clone());
+            }
             // Agents also listen locally, but they do not serve build output.
             let agent = command.starts_with("claude") || command.starts_with("codex");
             if std::mem::take(listening) && !agent {
@@ -83,10 +102,23 @@ impl Usage {
             }
         }
         finish(&command, &mut cwd, &mut listening);
-        Self { open, servers }
+        Self { open, servers, tooling, commands: vec![] }
+    }
+    #[cfg(test)]
+    fn with_commands(mut self, text: &str) -> Self {
+        self.commands = text.lines().map(str::to_owned).collect();
+        self
     }
     fn inside(&self, dir: &Path) -> bool {
         self.open.iter().any(|p| p.starts_with(dir))
+    }
+    fn tooling_in(&self, dir: &Path) -> bool {
+        let named = format!("{}/", dir.display());
+        self.tooling.iter().any(|p| p.starts_with(dir))
+            || self.commands.iter().any(|line| {
+                let program = line.split_whitespace().next().and_then(|p| p.rsplit('/').next());
+                program.is_some_and(|p| TOOLING.contains(&p) || p.starts_with("node")) && line.contains(&named)
+            })
     }
     fn serving(&self, dir: &Path) -> bool {
         self.servers.iter().any(|p| p.starts_with(dir))
@@ -99,6 +131,21 @@ struct Tree {
     occupied: u64,
     exclusive: u64,
     newest: i64,
+    /// Newest change time of any entry. Unlike mtime it cannot be set back from user space.
+    changed: i64,
+    /// Same, ignoring top-level dot entries (caches), to spot edits made after an install.
+    pkg_changed: i64,
+}
+
+/// Extra conditions that let `measure` stop at the first entry that already rules a folder out.
+struct Rules<'a> {
+    /// Symlinks must resolve inside this folder.
+    confine: &'a Path,
+    /// A package file changed after this instant was edited after the install.
+    edited_after: i64,
+    /// Any entry changed after this instant means the folder was used too recently.
+    idle_after: i64,
+    at: i64,
 }
 
 /// Fingerprints names, identities, sizes and write times without reading contents.
@@ -107,6 +154,7 @@ fn measure(
     platform: &dyn Platform,
     dir: &Path,
     own_marker: Option<&Path>,
+    rules: Option<&Rules>,
     check: &dyn Fn() -> PResult<()>,
 ) -> PResult<Tree> {
     let base = dir.symlink_metadata().map_err(err)?;
@@ -121,6 +169,8 @@ fn measure(
         occupied: 0,
         exclusive: 0,
         newest: 0,
+        changed: 0,
+        pkg_changed: 0,
     };
     let mut pending = vec![dir.to_owned()];
     let mut count = 0;
@@ -153,7 +203,30 @@ fn measure(
             if path.file_name().is_some_and(|n| n == ".DS_Store") {
                 continue;
             }
-            hash.update(path.strip_prefix(dir).map_err(err)?.as_os_str().as_encoded_bytes());
+            #[cfg(target_os = "macos")]
+            {
+                // SF_DATALESS: an iCloud placeholder whose content is not on this Mac.
+                use std::os::macos::fs::MetadataExt as _;
+                if m.st_flags() & 0x4000_0000 != 0 {
+                    return Err("含尚未下载的 iCloud 文件".into());
+                }
+            }
+            let changed = m.ctime() * 1000 + m.ctime_nsec() / 1_000_000;
+            tree.changed = tree.changed.max(changed);
+            let relative = path.strip_prefix(dir).map_err(err)?;
+            let package_file = !relative.to_str().is_some_and(|r| r.starts_with('.'));
+            if package_file {
+                tree.pkg_changed = tree.pkg_changed.max(changed);
+            }
+            if let Some(rules) = rules {
+                if changed > rules.idle_after {
+                    return Err(format!("{}用过或更新，未满 7 天", ago((rules.at - changed) / DAY)));
+                }
+                if package_file && changed > rules.edited_after {
+                    return Err("安装之后有文件被改动，可能手改过".into());
+                }
+            }
+            hash.update(relative.as_os_str().as_encoded_bytes());
             hash.update([0]);
             hash.update(m.ino().to_le_bytes());
             if m.is_dir() {
@@ -162,6 +235,12 @@ fn measure(
             }
             if !m.is_file() && !m.is_symlink() {
                 return Err("包含特殊文件".into());
+            }
+            if let (Some(Rules { confine: root, .. }), true) = (rules, m.is_symlink()) {
+                // A link that leaves the project (npm link) cannot be recreated by a reinstall.
+                if !fs::read_link(&path).ok().is_some_and(|t| lexical(&path, &t).starts_with(*root)) {
+                    return Err("含指向项目外的链接（如 npm link）".into());
+                }
             }
             for n in [m.len() as i64, m.mtime(), m.mtime_nsec()] {
                 hash.update(n.to_le_bytes());
@@ -193,6 +272,26 @@ fn measure(
         .sum::<u64>();
     tree.digest = format!("{:x}", hash.finalize());
     Ok(tree)
+}
+
+/// Where a link points, resolved against its own folder without touching the disk.
+fn lexical(link: &Path, target: &Path) -> PathBuf {
+    let joined = if target.is_absolute() {
+        target.to_owned()
+    } else {
+        link.parent().unwrap_or(Path::new("/")).join(target)
+    };
+    let mut out = PathBuf::new();
+    for part in joined.components() {
+        match part {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            std::path::Component::CurDir => {}
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 fn git(git_dir: &Path, tree: &Path, args: &[&str]) -> PResult<(bool, Vec<u8>)> {
@@ -346,7 +445,7 @@ pub(super) fn build(
     if tool == "Next.js" && usage.serving(parent) {
         return Err("项目里有服务正在运行，可能需要它".into());
     }
-    let tree = measure(platform, &dir, None, check)?;
+    let tree = measure(platform, &dir, None, None, check)?;
     let idle = now() - tree.newest;
     if idle < SETTLE {
         return Err("刚刚更新过，可能正在构建".into());
@@ -382,11 +481,264 @@ pub(super) fn build(
             project: project.into(),
             registration: registration.map(Into::into),
             head: None,
+            dependency: false,
         }),
     };
     let row = json!({"id":id(),"root":root,"path":relative,"project":project,"kind":BUILD,
         "bytes":tree.exclusive,"occupied":tree.occupied,"idleDays":days,"selectable":true,
         "suggested":days >= IDLE_DAYS && !shipped,"reason":reason});
+    Ok(Found { target, row })
+}
+
+/// Lockfiles whose installs Custodian can recreate, with the command to say so.
+const LOCKFILES: [(&str, &str, &str); 3] = [
+    ("package-lock.json", "npm", "npm ci"),
+    ("npm-shrinkwrap.json", "npm", "npm ci"),
+    ("pnpm-lock.yaml", "pnpm", "pnpm install --frozen-lockfile"),
+];
+const PUBLIC_REGISTRIES: [&str; 3] = [
+    "https://registry.npmjs.org/",
+    "https://registry.npmmirror.com/",
+    "https://registry.yarnpkg.com/",
+];
+/// Cache and tool folders a package manager or bundler legitimately keeps inside node_modules.
+const MODULE_DOT_ENTRIES: [&str; 10] = [
+    ".bin", ".cache", ".package-lock.json", ".prisma", ".vite", ".vite-temp", ".vitest", ".astro", ".tmp", ".DS_Store",
+];
+
+fn mtime_ms(path: &Path) -> i64 {
+    path.symlink_metadata()
+        .map_or(0, |m| m.mtime() * 1000 + m.mtime_nsec() / 1_000_000)
+}
+
+/// `node_modules` folders of a checkout: shallow, skipping hidden folders, dependencies
+/// and nested repositories.
+pub(super) fn dependency_dirs(root: &Path, check: &dyn Fn() -> PResult<()>) -> PResult<Vec<PathBuf>> {
+    let owner = root.symlink_metadata().map_err(err)?;
+    let mut found = vec![];
+    let mut pending = vec![(root.to_owned(), 0)];
+    let mut visited = 0;
+    while let Some((dir, depth)) = pending.pop() {
+        check()?;
+        visited += 1;
+        if visited > 4000 {
+            break;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
+            if !path.symlink_metadata().is_ok_and(|m| {
+                m.is_dir() && m.dev() == owner.dev() && m.uid() == owner.uid()
+            }) {
+                continue;
+            }
+            if name == "node_modules" {
+                found.push(path);
+            } else if depth < 3 && !name.starts_with('.') && path.join(".git").symlink_metadata().is_err() {
+                pending.push((path, depth + 1));
+            }
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// Every top-level entry must be something npm put there. Hand-placed files (notes, data,
+/// a patched copy) cannot be recreated by a reinstall. Returns npm's record of the install.
+fn installed_by(dir: &Path, owner: &fs::Metadata) -> PResult<Value> {
+    const FOREIGN: &str = "含非包管理器安装的文件";
+    let record = dir.join(".package-lock.json");
+    let listed: Value = read_json(&record, owner, 16).ok_or("没有包管理器的安装记录")?;
+    let top: std::collections::HashSet<&str> = listed["packages"]
+        .as_object()
+        .ok_or("没有包管理器的安装记录")?
+        .keys()
+        .filter_map(|k| k.strip_prefix("node_modules/"))
+        .filter(|rest| !rest.contains("node_modules/"))
+        .collect();
+    for entry in fs::read_dir(dir).map_err(err)? {
+        let path = entry.map_err(err)?.path();
+        let name = path.file_name().and_then(|n| n.to_str()).ok_or(FOREIGN)?;
+        if name.starts_with('.') {
+            if !MODULE_DOT_ENTRIES.contains(&name) {
+                return Err(FOREIGN.into());
+            }
+        } else if name.starts_with('@') {
+            for child in fs::read_dir(&path).map_err(err)? {
+                let full = format!("{name}/{}", child.map_err(err)?.file_name().to_string_lossy());
+                if !top.contains(full.as_str()) {
+                    return Err(FOREIGN.into());
+                }
+            }
+        } else if !top.contains(name) {
+            return Err(FOREIGN.into());
+        }
+    }
+    Ok(listed)
+}
+
+fn read_json(path: &Path, owner: &fs::Metadata, max_mib: u64) -> Option<Value> {
+    let m = path.symlink_metadata().ok()?;
+    if !m.is_file() || m.len() > max_mib * 1_048_576 || m.uid() != owner.uid() {
+        return None;
+    }
+    serde_json::from_slice(&fs::read(path).ok()?).ok()
+}
+
+/// What is installed must be what `npm ci` would install: same versions and integrity as the
+/// committed lockfile, from the public registry, for the dependencies package.json declares.
+fn matches_lockfile(installed: &Value, lock: &Value, manifest: &Value) -> PResult<()> {
+    let wanted = lock["packages"].as_object().ok_or("无法读取锁文件")?;
+    for (key, entry) in installed["packages"].as_object().into_iter().flatten() {
+        if entry["link"] == true {
+            continue;
+        }
+        let locked = wanted.get(key).ok_or("安装内容与锁文件不一致（有未写入锁文件的包）")?;
+        if locked["version"] != entry["version"] || locked["integrity"] != entry["integrity"] {
+            return Err("安装内容与锁文件不一致（版本不同）".into());
+        }
+        if let Some(from) = entry["resolved"].as_str() {
+            // Public registries and mirrors serve the same tarballs, and `npm ci` checks their
+            // integrity. Git, file: and private hosts may not be reachable again.
+            if !PUBLIC_REGISTRIES.iter().any(|host| from.starts_with(host)) {
+                return Err("含非公共 npm 源的依赖（git、本地或私有源），重装可能失败".into());
+            }
+        }
+    }
+    for field in ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"] {
+        let empty = json!({});
+        let (a, b) = (&wanted[""][field], &manifest[field]);
+        if a.as_object().or(empty.as_object()) != b.as_object().or(empty.as_object()) {
+            return Err("package.json 与锁文件不同步".into());
+        }
+    }
+    if manifest["packageManager"].as_str().is_some_and(|m| !m.starts_with("npm")) {
+        return Err("项目声明了其他包管理器".into());
+    }
+    Ok(())
+}
+
+/// A package-manager install that a lockfile committed to Git can recreate.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn dependency(
+    platform: &dyn Platform,
+    root: &Path,
+    relative: &str,
+    registration: Option<&Path>,
+    project: &Path,
+    usage: &Usage,
+    activity: i64,
+    at: i64,
+    check: &dyn Fn() -> PResult<()>,
+) -> PResult<Found> {
+    inventory::root_check(root)?;
+    let dir = root.join(relative);
+    let owner = root.symlink_metadata().map_err(err)?;
+    let parent = dir.parent().ok_or("缺少项目目录")?;
+    if dir.canonicalize().map_err(err)? != dir
+        || !dir.starts_with(root)
+        || dir.file_name().is_none_or(|n| n != "node_modules")
+    {
+        return Err("文件夹路径存在链接".into());
+    }
+    let own = dir.symlink_metadata().map_err(err)?;
+    if !own.is_dir() || own.dev() != owner.dev() || own.uid() != owner.uid() {
+        return Err("不是同一磁盘上的普通文件夹".into());
+    }
+    let manifest_path = parent.join("package.json");
+    if !plain_file(&manifest_path, &owner) {
+        return Err("缺少 package.json".into());
+    }
+    let git_dir = match registration {
+        Some(r) => {
+            linked(root, r)?;
+            r.to_owned()
+        }
+        None => {
+            check_directory(&root.join(".git"))?;
+            root.join(".git")
+        }
+    };
+    // The nearest lockfile, in this folder or an ancestor inside the checkout (workspaces).
+    let (lock, manager, command) = parent
+        .ancestors()
+        .take_while(|p| p.starts_with(root))
+        .find_map(|p| {
+            LOCKFILES
+                .iter()
+                .find(|(name, _, _)| plain_file(&p.join(name), &owner))
+                .map(|(name, manager, command)| (p.join(name), *manager, *command))
+        })
+        .ok_or("缺少已提交的锁文件，重装可能得到不同版本（仅支持 npm、pnpm）")?;
+    let lock_relative = lock.strip_prefix(root).map_err(err)?.to_str().ok_or("路径无法读取")?;
+    let (ok, tracked_lock) = git(&git_dir, root, &["ls-files", "-z", "--", lock_relative])?;
+    if !ok || tracked_lock.is_empty() {
+        return Err("锁文件未提交到 Git，重装可能得到不同版本".into());
+    }
+    let (ignored, _) = git(&git_dir, root, &["check-ignore", "-q", "--", relative])?;
+    let (listed, tracked) = git(&git_dir, root, &["ls-files", "-z", "--", relative])?;
+    if !ignored || !listed || !tracked.is_empty() {
+        return Err("没有被 Git 忽略，可能包含需要保留的文件".into());
+    }
+    if manager != "npm" || lock.parent() != Some(parent) {
+        return Err("锁文件一致性尚未核验，暂只推荐与锁文件同目录的 npm 安装".into());
+    }
+    let installed = installed_by(&dir, &owner)?;
+    let wanted = read_json(&lock, &owner, 32).ok_or("无法读取锁文件")?;
+    let manifest = read_json(&manifest_path, &owner, 1).ok_or("无法读取 package.json")?;
+    matches_lockfile(&installed, &wanted, &manifest)?;
+    if usage.inside(&dir) {
+        return Err("有程序正在使用".into());
+    }
+    if usage.serving(root) || usage.tooling_in(root) {
+        return Err("项目里有开发服务或 Node 工具正在运行，可能需要它".into());
+    }
+    let record = dir.join(".package-lock.json");
+    let recorded = record.symlink_metadata().map_or(0, |m| m.ctime() * 1000 + m.ctime_nsec() / 1_000_000);
+    let rules = Rules {
+        confine: root,
+        // npm writes its record last. A package file changed after that was edited by hand.
+        edited_after: recorded + 1000,
+        idle_after: at - IDLE_DAYS * DAY,
+        at,
+    };
+    let tree = measure(platform, &dir, None, Some(&rules), check)?;
+    // Extracted package files keep old dates, so change times and the lockfile count too.
+    let touched = [tree.newest, tree.changed, mtime_ms(&dir), mtime_ms(&lock), activity]
+        .into_iter()
+        .max()
+        .unwrap_or(0);
+    let days = (at - touched) / DAY;
+    if days < IDLE_DAYS {
+        return Err(format!("{}用过或更新，未满 7 天", ago(days)));
+    }
+    let target = Target {
+        root: root.into(),
+        root_key: platform.directory_key(root)?,
+        parent_key: platform.directory_key(parent)?,
+        relative: relative.into(),
+        identity: FileIdentity {
+            key: platform.directory_key(&dir)?,
+            sha256: tree.digest,
+            bytes: tree.logical,
+        },
+        manifest: identify(platform, &manifest_path)?,
+        allocated: tree.exclusive,
+        change_time: (0, 0),
+        guard: None,
+        cache_guard: None,
+        folder: Some(Folder {
+            worktree: false,
+            project: project.into(),
+            registration: registration.map(Into::into),
+            head: None,
+            dependency: true,
+        }),
+    };
+    let row = json!({"id":id(),"root":root,"path":relative,"project":project,"kind":DEPENDENCIES,
+        "bytes":tree.exclusive,"occupied":tree.occupied,"idleDays":days,"selectable":true,"suggested":true,
+        "reason":format!("由 {manager} 安装，锁文件已提交，{}更新。需要联网重新安装：{command}。文件夹里的本地改动会一并移走，可从废纸篓恢复。", ago(days))});
     Ok(Found { target, row })
 }
 
@@ -554,7 +906,7 @@ pub(super) fn worktree(
         return Err("Git 状态无法核实".into());
     }
     let marker = location.join(".git");
-    let tree = measure(platform, location, Some(&marker), check)?;
+    let tree = measure(platform, location, Some(&marker), None, check)?;
     if fresh(tree.newest) {
         return Err(format!("{}有文件更新，未满 7 天", ago((now() - tree.newest) / DAY)));
     }
@@ -582,6 +934,7 @@ pub(super) fn worktree(
             project: main.into(),
             registration: Some(registration.into()),
             head: Some(String::from_utf8_lossy(head.trim_ascii()).into_owned()),
+            dependency: false,
         }),
     };
     let row = json!({"id":id(),"root":parent,"path":name,"project":main,"kind":WORKTREE,
@@ -597,6 +950,18 @@ pub(super) fn verify(platform: &dyn Platform, target: &Target, folder: &Folder) 
     let actual = if folder.worktree {
         let registration = folder.registration.as_deref().ok_or("缺少工作树登记")?;
         worktree(platform, &folder.project, &target.path(), registration, 0, &usage, &go)?
+    } else if folder.dependency {
+        dependency(
+            platform,
+            &target.root,
+            &target.relative,
+            folder.registration.as_deref(),
+            &folder.project,
+            &usage,
+            0,
+            now(),
+            &go,
+        )?
     } else {
         build(
             platform,
@@ -627,7 +992,7 @@ pub(super) fn verify(platform: &dyn Platform, target: &Target, folder: &Folder) 
 pub(super) fn intact(platform: &dyn Platform, target: &Target, folder: &Folder) -> PResult<bool> {
     let path = target.path();
     let marker = folder.worktree.then(|| path.join(".git"));
-    let tree = measure(platform, &path, marker.as_deref(), &|| Ok(()))?;
+    let tree = measure(platform, &path, marker.as_deref(), None, &|| Ok(()))?;
     Ok(tree.digest == target.identity.sha256)
 }
 
@@ -674,6 +1039,7 @@ pub(super) fn collect(
             }
         }
     }
+    let checkouts_for_dependencies = checkouts.clone();
     for (root, registration) in checkouts {
         for dir in builds(&root, check)? {
             let Some(relative) = dir.strip_prefix(&root).ok().and_then(Path::to_str) else {
@@ -685,6 +1051,28 @@ pub(super) fn collect(
                 Err(reason) => {
                     check()?;
                     kept.push(json!({"root":root,"path":relative,"kind":BUILD,
+                        "reason":format!("{reason}，保留")}));
+                }
+            }
+        }
+    }
+    for (root, registration) in checkouts_for_dependencies {
+        let last = activity
+            .iter()
+            .filter(|(cwd, _)| cwd.starts_with(&root))
+            .map(|(_, at)| *at)
+            .max()
+            .unwrap_or(0);
+        for dir in dependency_dirs(&root, check)? {
+            let Some(relative) = dir.strip_prefix(&root).ok().and_then(Path::to_str) else {
+                continue;
+            };
+            match dependency(platform, &root, relative, registration.as_deref(), main, usage, last, now(), check) {
+                Ok(item) if item.target.allocated > 0 => found(item),
+                Ok(_) => {}
+                Err(reason) => {
+                    check()?;
+                    kept.push(json!({"root":root,"path":relative,"kind":DEPENDENCIES,
                         "reason":format!("{reason}，保留")}));
                 }
             }
@@ -708,6 +1096,262 @@ mod tests {
         assert!(!u.serving(Path::new("/work/other")));
         assert!(u.inside(Path::new("/work/lib/target")));
         assert!(!u.inside(Path::new("/work/lib/tar")));
+    }
+
+    // ---- node_modules rule -------------------------------------------------------------
+    struct Plain;
+    impl Platform for Plain {
+        fn directory_key(&self, path: &Path) -> PResult<String> {
+            let m = fs::symlink_metadata(path).map_err(err)?;
+            Ok(format!("{}:{}", m.dev(), m.ino()))
+        }
+        fn file_key(&self, path: &Path) -> PResult<String> {
+            let m = fs::symlink_metadata(path).map_err(err)?;
+            Ok(format!("{}:{}", m.dev(), m.ino()))
+        }
+        fn recycle(&self, _: &Path, _: &Path, _: &FileIdentity) -> PResult<RecycleResult> {
+            unimplemented!()
+        }
+        fn restore(&self, _: &Path, _: &Path, _: &FileIdentity, _: &str) -> PResult<()> {
+            unimplemented!()
+        }
+        fn start_services(&self, _: &Path) -> PResult<Vec<ServiceRef>> {
+            unimplemented!()
+        }
+        fn inspect_service(&self, _: &Path, _: &ServiceRef) -> PResult<Value> {
+            unimplemented!()
+        }
+        fn stop_service(&self, _: &Path, _: &ServiceRef) -> PResult<Value> {
+            unimplemented!()
+        }
+    }
+    struct Repo(PathBuf);
+    impl Drop for Repo {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    fn sh(dir: &Path, program: &str, args: &[&str]) {
+        let ok = Command::new(program)
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap()
+            .status
+            .success();
+        assert!(ok, "{program} {args:?}");
+    }
+    const REGISTRY: &str = "https://registry.npmjs.org/";
+    fn entry(version: &str) -> String {
+        format!(r#"{{"version":"{version}","resolved":"{REGISTRY}x.tgz","integrity":"sha512-{version}"}}"#)
+    }
+    fn lock(extra: &str) -> String {
+        format!(
+            r#"{{"packages":{{"":{{"name":"app","version":"1.0.0"}},"node_modules/left-pad":{},"node_modules/@scope/tool":{}{extra}}}}}"#,
+            entry("1.0.0"),
+            entry("2.0.0")
+        )
+    }
+    /// An npm project with a committed lockfile and an installed node_modules.
+    fn npm_repo() -> Repo {
+        let root = std::env::temp_dir().canonicalize().unwrap().join(id());
+        fs::create_dir_all(root.join("node_modules/left-pad")).unwrap();
+        fs::create_dir_all(root.join("node_modules/@scope/tool")).unwrap();
+        fs::create_dir_all(root.join("node_modules/.bin")).unwrap();
+        fs::write(root.join("package.json"), r#"{"name":"app","version":"1.0.0"}"#).unwrap();
+        fs::write(root.join("package-lock.json"), lock("")).unwrap();
+        fs::write(root.join(".gitignore"), "node_modules/\n").unwrap();
+        fs::write(root.join("node_modules/left-pad/index.js"), "x".repeat(5000)).unwrap();
+        fs::write(root.join("node_modules/@scope/tool/index.js"), "y").unwrap();
+        fs::write(root.join("node_modules/.package-lock.json"), lock("")).unwrap();
+        sh(&root, "git", &["init", "-q", "-b", "main"]);
+        sh(&root, "git", &["add", "-A"]);
+        sh(&root, "git", &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x"]);
+        Repo(root)
+    }
+    /// Rewrites npm's install record, as an install would, after the package files.
+    fn reinstall(repo: &Repo, hidden: &str) {
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        fs::write(repo.0.join("node_modules/.package-lock.json"), hidden).unwrap();
+    }
+    const MONTH: i64 = 30 * 86_400_000;
+    fn offer_at(repo: &Repo, usage: &Usage, activity: i64, at: i64) -> PResult<Found> {
+        dependency(&Plain, &repo.0, "node_modules", None, &repo.0, usage, activity, at, &|| Ok(()))
+    }
+    /// A month later, so an install made seconds ago counts as idle.
+    fn offer(repo: &Repo, usage: &Usage, activity: i64) -> PResult<Found> {
+        offer_at(repo, usage, activity, now() + MONTH)
+    }
+    fn idle() -> Usage {
+        Usage::parse("")
+    }
+    fn refused(result: PResult<Found>) -> String {
+        match result {
+            Ok(_) => panic!("must be kept"),
+            Err(reason) => reason,
+        }
+    }
+
+    #[test]
+    fn an_idle_ignored_npm_install_matching_its_committed_lockfile_is_offered() {
+        let repo = npm_repo();
+        let found = offer(&repo, &idle(), 0).unwrap();
+        assert_eq!(found.row["kind"], DEPENDENCIES);
+        assert_eq!(found.row["suggested"], true);
+        assert!(found.target.allocated > 0);
+        assert!(found.row["reason"].as_str().unwrap().contains("npm ci"));
+    }
+
+    #[test]
+    fn what_a_reinstall_would_not_recreate_is_kept() {
+        // Hand-placed file, hand-placed folder inside a scope.
+        let repo = npm_repo();
+        fs::write(repo.0.join("node_modules/notes.txt"), "mine").unwrap();
+        assert!(refused(offer(&repo, &idle(), 0)).contains("包管理器"));
+        let repo = npm_repo();
+        fs::create_dir(repo.0.join("node_modules/@scope/mine")).unwrap();
+        assert!(refused(offer(&repo, &idle(), 0)).contains("包管理器"));
+        // `npm i --no-save`: installed and recorded, but absent from the committed lockfile.
+        let repo = npm_repo();
+        fs::create_dir(repo.0.join("node_modules/extra")).unwrap();
+        reinstall(&repo, &lock(&format!(r#","node_modules/extra":{}"#, entry("9.9.9"))));
+        assert!(refused(offer(&repo, &idle(), 0)).contains("锁文件不一致"));
+        // Installed version differs from the lockfile.
+        let repo = npm_repo();
+        reinstall(&repo, &lock("").replace("sha512-1.0.0", "sha512-1.0.1"));
+        assert!(refused(offer(&repo, &idle(), 0)).contains("版本不同"));
+        // Not from the public registry (git, private mirror, file:).
+        let repo = npm_repo();
+        let mirror = lock("").replace(REGISTRY, "https://npm.corp.example/");
+        fs::write(repo.0.join("package-lock.json"), &mirror).unwrap();
+        sh(&repo.0, "git", &["add", "-A"]);
+        reinstall(&repo, &mirror);
+        assert!(refused(offer(&repo, &idle(), 0)).contains("私有源"));
+        // A public mirror is accepted: integrity is still checked on reinstall.
+        let repo = npm_repo();
+        let mirror = lock("").replace(REGISTRY, "https://registry.npmmirror.com/");
+        fs::write(repo.0.join("package-lock.json"), &mirror).unwrap();
+        sh(&repo.0, "git", &["add", "-A"]);
+        reinstall(&repo, &mirror);
+        offer(&repo, &idle(), 0).unwrap();
+        // package.json moved on without the lockfile.
+        let repo = npm_repo();
+        fs::write(repo.0.join("package.json"), r#"{"name":"app","version":"1.0.0","dependencies":{"new":"^1"}}"#).unwrap();
+        assert!(refused(offer(&repo, &idle(), 0)).contains("不同步"));
+        // The project says it uses something else.
+        let repo = npm_repo();
+        fs::write(repo.0.join("package.json"), r#"{"name":"app","version":"1.0.0","packageManager":"yarn@4.0.0"}"#).unwrap();
+        assert!(refused(offer(&repo, &idle(), 0)).contains("其他包管理器"));
+    }
+
+    #[test]
+    fn edits_after_the_install_are_kept_even_when_the_date_is_set_back() {
+        let repo = npm_repo();
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        fs::write(repo.0.join("node_modules/left-pad/index.js"), "patched").unwrap();
+        // `touch -r` hides the edit from mtime but not from ctime.
+        sh(&repo.0, "touch", &["-t", "198510260000", "node_modules/left-pad/index.js"]);
+        assert!(refused(offer(&repo, &idle(), 0)).contains("手改"));
+    }
+
+    #[test]
+    fn links_are_followed_by_name_only_and_may_not_leave_the_project() {
+        let repo = npm_repo();
+        std::os::unix::fs::symlink("/usr/bin", repo.0.join("node_modules/linked")).unwrap();
+        reinstall(&repo, &lock(r#","node_modules/linked":{"link":true}"#));
+        assert!(refused(offer(&repo, &idle(), 0)).contains("npm link"));
+        fs::remove_file(repo.0.join("node_modules/linked")).unwrap();
+        fs::create_dir(repo.0.join("packages")).unwrap();
+        std::os::unix::fs::symlink("../packages", repo.0.join("node_modules/linked")).unwrap();
+        reinstall(&repo, &lock(r#","node_modules/linked":{"link":true}"#));
+        offer(&repo, &idle(), 0).unwrap();
+        // `..` cannot be used to climb out of the project.
+        fs::remove_file(repo.0.join("node_modules/linked")).unwrap();
+        std::os::unix::fs::symlink("../../outside", repo.0.join("node_modules/linked")).unwrap();
+        reinstall(&repo, &lock(r#","node_modules/linked":{"link":true}"#));
+        assert!(refused(offer(&repo, &idle(), 0)).contains("npm link"));
+        // Another repository inside.
+        let repo = npm_repo();
+        fs::create_dir(repo.0.join("node_modules/left-pad/.git")).unwrap();
+        assert!(refused(offer(&repo, &idle(), 0)).contains("Git 仓库"));
+    }
+
+    #[test]
+    fn git_and_lockfile_evidence_is_required() {
+        let repo = npm_repo();
+        fs::write(repo.0.join(".gitignore"), "").unwrap();
+        assert!(refused(offer(&repo, &idle(), 0)).contains("Git"));
+        let repo = npm_repo();
+        sh(&repo.0, "git", &["rm", "-q", "--cached", "package-lock.json"]);
+        assert!(refused(offer(&repo, &idle(), 0)).contains("锁文件"));
+        let repo = npm_repo();
+        sh(&repo.0, "git", &["mv", "package-lock.json", "yarn.lock"]);
+        assert!(refused(offer(&repo, &idle(), 0)).contains("锁文件"));
+        let repo = npm_repo();
+        fs::remove_file(repo.0.join("node_modules/.package-lock.json")).unwrap();
+        assert!(refused(offer(&repo, &idle(), 0)).contains("包管理器"));
+        // pnpm is recognised but not yet verified, so it is kept rather than guessed.
+        let repo = npm_repo();
+        sh(&repo.0, "git", &["mv", "package-lock.json", "pnpm-lock.yaml"]);
+        assert!(refused(offer(&repo, &idle(), 0)).contains("尚未核验"));
+    }
+
+    #[test]
+    fn recent_use_or_running_tools_keep_it() {
+        let repo = npm_repo();
+        let day = 86_400_000;
+        // Just installed: ctime says so whatever the file dates claim.
+        assert!(refused(offer_at(&repo, &idle(), 0, now())).contains("未满 7 天"));
+        // Recent agent session in the project.
+        assert!(refused(offer(&repo, &idle(), now() + MONTH - day)).contains("未满 7 天"));
+        let root = repo.0.display();
+        for (usage, why) in [
+            (Usage::parse(&format!("p1\ncnode\nfcwd\nn{root}/sub\n")), "node tooling in the project"),
+            (Usage::parse(&format!("p1\ncnode\nfcwd\nn{root}\nf3\nTST=LISTEN\nn*:3000\n")), "server in the project"),
+            (Usage::parse(&format!("p1\ncvim\nfcwd\nn/\nf9\nn{root}/node_modules/left-pad/index.js\n")), "file open inside"),
+            (Usage::parse("").with_commands(&format!("/usr/local/bin/node {root}/server.js --port 3000")), "started elsewhere, argv in project"),
+        ] {
+            assert!(offer(&repo, &usage, 0).is_err(), "{why}");
+        }
+        // Unrelated processes do not block it.
+        offer(&repo, &Usage::parse("p1\ncnode\nfcwd\nn/elsewhere\n").with_commands("/usr/bin/node /elsewhere/app.js"), 0).unwrap();
+    }
+
+    #[test]
+    fn the_search_finds_nested_installs_and_skips_hidden_dependency_and_foreign_repo_folders() {
+        let repo = npm_repo();
+        let root = &repo.0;
+        for dir in [
+            "packages/ui/node_modules",
+            ".hidden/node_modules",
+            "node_modules/dep/node_modules",
+            "vendor/other/node_modules",
+        ] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        fs::create_dir(root.join("vendor/other/.git")).unwrap();
+        let found: Vec<_> = dependency_dirs(root, &|| Ok(()))
+            .unwrap()
+            .iter()
+            .map(|p| p.strip_prefix(root).unwrap().display().to_string())
+            .collect();
+        assert_eq!(found, ["node_modules", "packages/ui/node_modules"]);
+        // A nested install has no npm record of its own, so it is kept rather than guessed.
+        fs::write(root.join("packages/ui/package.json"), "{}").unwrap();
+        let nested = dependency(&Plain, root, "packages/ui/node_modules", None, root, &idle(), 0, now() + MONTH, &|| Ok(()));
+        assert!(nested.is_err());
+    }
+
+    #[test]
+    fn the_move_time_recheck_uses_the_dependency_rule_not_the_build_rule() {
+        let repo = npm_repo();
+        let found = offer(&repo, &idle(), 0).unwrap();
+        let folder = found.target.folder.clone().unwrap();
+        assert!(folder.dependency);
+        // Right now the install is minutes old, so the recheck must refuse for that reason.
+        let reason = verify(&Plain, &found.target, &folder).unwrap_err();
+        assert!(reason.contains("未满 7 天"), "{reason}");
     }
 
     #[test]
