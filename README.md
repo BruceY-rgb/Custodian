@@ -96,6 +96,8 @@
 
 [![macOS 构建与测试](https://github.com/BruceY-rgb/Custodian/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/BruceY-rgb/Custodian/actions/workflows/check.yml)
 
+准备做跨模块优化、调整清理规则或重做主要交互时，从[大规模优化工作流](docs/optimization-workflow.md)开始。文档提供可复制的启动提示词、验收标准和失败后的返工路径。
+
 安装 Node.js 22 或更新版本、npm、rustup 和 Xcode 命令行工具。仓库固定使用 Rust 1.92.0，其他依赖见 [Tauri 环境说明](https://v2.tauri.app/start/prerequisites/)。
 
 ```sh
