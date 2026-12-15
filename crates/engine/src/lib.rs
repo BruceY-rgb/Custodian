@@ -63,7 +63,11 @@ pub struct ServiceRef {
 pub struct ProcessReading {
     pub pid: u32,
     pub name: String,
+    /// Resident pages only. Misses compressed memory and counts shared pages.
     pub rss_bytes: u64,
+    /// The OS physical footprint (what Activity Monitor shows). Absent when the system refuses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footprint_bytes: Option<u64>,
     pub files: Vec<String>,
     pub project: Option<String>,
     pub agent: Option<String>,

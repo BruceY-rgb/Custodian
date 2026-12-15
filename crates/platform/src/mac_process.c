@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <errno.h>
 #include <arpa/inet.h>
+#include <sys/resource.h>
 
 typedef void (*file_callback)(void *, uint64_t, uint64_t);
 typedef void (*process_callback)(void *, int, uint64_t, const char *, const char *, uint64_t, uint64_t);
@@ -99,4 +100,16 @@ int custodian_mac_listeners(int pid, uint64_t seconds, uint64_t micros,
         || end.pbi_uid != getuid() || end.pbi_start_tvsec != seconds || end.pbi_start_tvusec != micros)
         return -1;
     return count;
+}
+
+// Physical footprint, the number Activity Monitor shows. 0 on PID reuse, a denied read or a
+// different owner, so a caller never attributes another process's memory.
+uint64_t custodian_mac_footprint(int pid, uint64_t seconds, uint64_t micros) {
+    struct rusage_info_v4 usage;
+    if (proc_pid_rusage(pid, RUSAGE_INFO_V4, (rusage_info_t *)&usage) != 0) return 0;
+    struct proc_bsdinfo end;
+    if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &end, sizeof(end)) != sizeof(end)
+        || end.pbi_uid != getuid() || end.pbi_start_tvsec != seconds || end.pbi_start_tvusec != micros)
+        return 0;
+    return usage.ri_phys_footprint;
 }

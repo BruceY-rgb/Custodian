@@ -12,6 +12,7 @@ import {
   project,
   time,
   type SessionRow,
+  memoryOf,
 } from './workspace-model'
 
 type FileMethod = 'recycle' | 'purge'
@@ -156,7 +157,7 @@ function observedProcesses(row: SessionRow): DisplayItem[] {
       kind: 'process' as const,
       name: p.name,
       description: 'PID ' + p.pid + ' · ' + scope + ' · 缺少独占停止依据',
-      metric: p.rssBytes,
+      metric: memoryOf(p),
       canSelect: false,
     })),
   )

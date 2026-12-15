@@ -23,6 +23,7 @@ fn main() {
         let (c0, t0) = (cpu_micros(), Instant::now());
         let result = platform.session_processes(&[], &scope);
         let (wall, cpu) = (t0.elapsed().as_micros(), cpu_micros() - c0);
+        let footprint: u64 = result.as_ref().map_or(0, |r| r.iter().filter_map(|x| x.footprint_bytes).sum());
         let (readings, agents, rss, pids) = match &result {
             Ok(r) => {
                 let mut p: Vec<u32> = r.iter().map(|x| x.pid).collect();
@@ -37,7 +38,7 @@ fn main() {
             Err(_) => (0, 0, 0, vec![]),
         };
         println!(
-            "{{\"i\":{i},\"wall_us\":{wall},\"cpu_us\":{cpu},\"ok\":{},\"readings\":{readings},\"agents\":{agents},\"rss\":{rss},\"agent_pids\":{}}}",
+            "{{\"i\":{i},\"wall_us\":{wall},\"cpu_us\":{cpu},\"ok\":{},\"readings\":{readings},\"agents\":{agents},\"rss\":{rss},\"footprint\":{footprint},\"agent_pids\":{}}}",
             result.is_ok(),
             serde_json::to_string(&pids).unwrap()
         );

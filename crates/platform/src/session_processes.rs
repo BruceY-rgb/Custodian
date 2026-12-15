@@ -40,6 +40,7 @@ mod mac {
             ports: *mut u16,
             capacity: i32,
         ) -> i32;
+        fn custodian_mac_footprint(pid: i32, seconds: u64, micros: u64) -> u64;
         fn custodian_mac_processes(
             ctx: *mut c_void,
             file: extern "C" fn(*mut c_void, u64, u64),
@@ -80,6 +81,8 @@ mod mac {
             c.readings.push(ProcessReading {
                 pid: pid as u32,
                 rss_bytes,
+                footprint_bytes: Some(unsafe { custodian_mac_footprint(pid, seconds, micros) })
+                    .filter(|&n| n > 0),
                 files,
                 project: project.clone(),
                 agent,
@@ -225,6 +228,7 @@ pub fn sample(_: &[Value], scope: &[String]) -> PResult<Vec<ProcessReading>> {
                     .to_string_lossy()
                     .into_owned(),
                 rss_bytes: counters.WorkingSetSize as u64,
+                footprint_bytes: None,
                 files: vec![],
                 project: None,
                 agent: Some(source),

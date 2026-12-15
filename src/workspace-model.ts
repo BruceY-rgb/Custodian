@@ -7,10 +7,14 @@ export interface ProcessReading {
   pid: number
   name: string
   rssBytes: number
+  footprintBytes?: number
   files: string[]
   project: string | null
   agent: string | null
 }
+/** What Activity Monitor shows. Resident size undercounts compressed pages and counts shared ones. */
+export const memoryOf = (p: { rssBytes: number; footprintBytes?: number }) =>
+  p.footprintBytes ?? p.rssBytes
 interface ProcessSample {
   at: number
   processes: ProcessReading[]
@@ -220,7 +224,7 @@ export function memory(row: SessionRow) {
   for (const label of ['打开记录'] as const) {
     const list = row.processes.groups[label]
     if (list.length)
-      return { value: list.reduce((n, p) => n + p.rssBytes, 0), label }
+      return { value: list.reduce((n, p) => n + memoryOf(p), 0), label }
   }
   return {
     value: null,
@@ -251,7 +255,7 @@ export function observedMemory(scan: Scan | undefined, sources: string[]) {
       p.files.some((f) => paths.has(f))
     ) {
       counted.add(p.pid)
-      sum += p.rssBytes
+      sum += memoryOf(p)
     }
   }
   if (sources.includes(fixtureName)) {

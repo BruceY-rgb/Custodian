@@ -15,6 +15,7 @@ import {
   type ProcessReading,
   type Scan,
   type SessionRow,
+  memoryOf,
 } from './workspace-model'
 
 const orderings = {
@@ -137,7 +138,7 @@ export function Sessions({
         processes.set(p.pid, p)
     }
     const rss = Array.from(processes.values()).reduce(
-      (n, p) => n + p.rssBytes,
+      (n, p) => n + memoryOf(p),
       0,
     )
     return (
