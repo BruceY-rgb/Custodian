@@ -33,9 +33,8 @@ jobs:
           $result = Start-Process -FilePath $setup[0].FullName -ArgumentList "/S /D=$dest" -PassThru -Wait
           if ($result.ExitCode -ne 0) { throw "Setup failed ($($result.ExitCode))" }
           $exe = Join-Path $dest 'custodian.exe'
-          if ((Get-FileHash $exe).Hash -ne (Get-FileHash src-tauri/target/release/custodian.exe).Hash) {
-            throw 'Installed executable differs from the release build'
-          }
+          node scripts/check-windows-install.cjs src-tauri/target/release/custodian.exe "$exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Installed program failed verification' }
           $env:CUSTODIAN_RUN_ID = [guid]::NewGuid().ToString()
           $profileRoot = Join-Path $env:LOCALAPPDATA "local.custodian.m1/runs/$env:CUSTODIAN_RUN_ID"
           $log = Join-Path $profileRoot 'window-events.jsonl'
