@@ -75,6 +75,7 @@ enum Request {
         inventory_id: String,
         ids: Vec<String>,
     },
+    CancelProjectPreview { preview_id: String },
     ExecuteProject {
         preview_id: String,
     },
@@ -356,6 +357,10 @@ async fn workbench(app: AppHandle, request: Request) -> Result<Value> {
             Request::PreviewProject { inventory_id, ids } => {
                 engine.preview_project(inventory_id, ids)
             }
+            Request::CancelProjectPreview { preview_id } => {
+                engine.cancel_project_preview(&preview_id);
+                Ok(Value::Null)
+            }
             Request::ExecuteProject { preview_id } => engine.execute_project(preview_id),
             Request::RestoreProject { receipt_id } => engine.restore_project(receipt_id),
             #[cfg(target_os = "macos")]
@@ -443,6 +448,25 @@ fn init_host(data: &Path) -> Result<Arc<Host>> {
 fn main() {
     if let Some(code) = custodian_platform::dispatch_fixture_service() {
         std::process::exit(code)
+    }
+    let context = tauri::generate_context!();
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--cargo-check")) {
+        #[cfg(target_os = "macos")]
+        let result = (|| -> Result<()> {
+            let args = std::env::args_os().skip(2).collect::<Vec<_>>();
+            let [bin] = args.as_slice() else { return Err("用法：custodian --cargo-check <可信工具链 bin 绝对路径>".into()) };
+            let data = dirs::data_local_dir().ok_or("没有本地应用数据目录")?.join(&context.config().identifier);
+            custodian_engine::cargo_check(&NativePlatform::default(), &data_dir(data)?,
+                &std::env::current_dir().map_err(|e|e.to_string())?, Path::new(bin))
+        })();
+        #[cfg(not(target_os = "macos"))]
+        let result: Result<()> = Err("本平台未启用构建凭证写入".into());
+        if let Err(reason) = result {
+            eprintln!("{reason}");
+            std::process::exit(1);
+        }
+        println!("已核实并记录本次 Cargo 检查产物。空闲十分钟后可重新扫描。");
+        return;
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
@@ -560,7 +584,7 @@ fn main() {
                 _ => {}
             }
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("无法启动 Custodian")
         .run(|app, event| match event {
             RunEvent::ExitRequested {

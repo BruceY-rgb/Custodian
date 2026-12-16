@@ -68,6 +68,17 @@ export interface Scan {
   errors: { source: string; reason: string }[]
   fixture: { fileCount: number; bytes: number; resources: Resource[] } | null
 }
+export type ProjectReceipt = {
+  id: string
+  path: string
+  status: string
+  reason: string
+  canRestore: boolean
+  bytes: number
+  at: number
+  freeDelta?: number
+}
+
 export interface RecommendationPlan {
   id: string
   items: {
@@ -80,6 +91,8 @@ export interface RecommendationPlan {
     selectable: boolean
     /** False when the person has to opt in, such as an idle worktree. */
     suggested?: boolean
+    provenance?: string
+    fingerprint?: string
     project?: string
     branch?: string | null
   }[]

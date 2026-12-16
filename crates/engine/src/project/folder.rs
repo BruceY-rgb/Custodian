@@ -1,4 +1,4 @@
-//! Whole folders: build output a tool can recreate, and idle agent worktrees.
+//! Inventory build and dependency folders. Only reproduced builds and opted-in idle worktrees can move.
 //! Rules describe a class of data plus what must be true for losing it to be
 //! harmless. Everything here is rechecked immediately before a move.
 use super::*;
@@ -27,6 +27,9 @@ pub(super) struct Folder {
     /// A package-manager `node_modules` folder (older receipts lack the field).
     #[serde(default)]
     dependency: bool,
+    /// Receipt and raw output hashes. Older restore receipts use the existing tree check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    proof: Option<(String, String)>,
 }
 
 pub(super) struct Found {
@@ -38,15 +41,15 @@ pub(super) struct Found {
 pub(super) struct Usage {
     open: Vec<PathBuf>,
     servers: Vec<PathBuf>,
-    /// Working directories of JavaScript tooling, which may be about to read `node_modules`.
+    /// Build tools can be starting up before they open the output directory.
     tooling: Vec<PathBuf>,
-    /// Command lines of JavaScript tooling; a server started elsewhere can still serve this project.
+    /// A tool started elsewhere can name this project in its arguments.
     commands: Vec<String>,
 }
 
-const TOOLING: [&str; 14] = [
+const TOOLING: [&str; 17] = [
     "node", "npm", "npx", "pnpm", "yarn", "bun", "deno", "tsx", "vite", "next", "esbuild",
-    "nodemon", "jest", "vitest",
+    "nodemon", "jest", "vitest", "cargo", "rustc", "rust-analyzer",
 ];
 
 impl Usage {
@@ -109,10 +112,10 @@ impl Usage {
         self.commands = text.lines().map(str::to_owned).collect();
         self
     }
-    fn inside(&self, dir: &Path) -> bool {
+    pub(super) fn inside(&self, dir: &Path) -> bool {
         self.open.iter().any(|p| p.starts_with(dir))
     }
-    fn tooling_in(&self, dir: &Path) -> bool {
+    pub(super) fn tooling_in(&self, dir: &Path) -> bool {
         let named = format!("{}/", dir.display());
         self.tooling.iter().any(|p| p.starts_with(dir))
             || self.commands.iter().any(|line| {
@@ -198,6 +201,9 @@ fn measure(
                 && own_marker != Some(path.as_path())
             {
                 return Err("里面还有另一个 Git 仓库".into());
+            }
+            if own_marker.is_some() && m.is_file() {
+                require_plain_data(&path)?;
             }
             // Finder adds this when someone looks inside, also in the Trash.
             if path.file_name().is_some_and(|n| n == ".DS_Store") {
@@ -345,7 +351,8 @@ fn generator(dir: &Path, owner: &fs::Metadata) -> Option<(&'static str, PathBuf)
             let tag = dir.join("CACHEDIR.TAG");
             let signed = plain_file(&tag, owner)
                 && fs::read(&tag).ok()?.starts_with(b"Signature: 8a477f597d28d172789f06886806bc55");
-            (signed && plain_file(&manifest, owner) && plain_file(&dir.join(".rustc_info.json"), owner))
+            (signed && plain_file(&manifest, owner) && (plain_file(&dir.join(".rustc_info.json"), owner)
+                || dir.join("debug/.fingerprint").symlink_metadata().is_ok_and(|m| m.is_dir())))
                 .then_some(("Cargo", manifest))
         }
         ".next" => {
@@ -409,6 +416,7 @@ pub(super) fn builds(root: &Path, check: &dyn Fn() -> PResult<()>) -> PResult<Ve
 
 pub(super) fn build(
     platform: &dyn Platform,
+    data: &Path,
     root: &Path,
     relative: &str,
     registration: Option<&Path>,
@@ -451,16 +459,28 @@ pub(super) fn build(
         return Err("刚刚更新过，可能正在构建".into());
     }
     let shipped = tool == "Cargo" && packaged(&dir);
+    #[cfg(target_os = "macos")]
+    let proof = if tool == "Cargo" && !shipped && relative == "target" && root == project
+        && registration.is_none() && !usage.tooling_in(root) && tree.logical <= 128 * 1024 * 1024 {
+        let result = provenance::verify(platform, data, root, check);
+        check()?;
+        result.ok()
+    } else { None };
+    #[cfg(not(target_os = "macos"))]
+    let proof: Option<(String,String)> = None;
+    let eligible = proof.is_some();
     let days = idle / DAY;
-    let reason = format!(
-        "由 {tool} 生成，{}更新。{}",
+    let reason = if eligible {
+        "已核对两次离线 Cargo 检查的输入和全部产物。清理后需重新编译。".to_string()
+    } else { format!(
+        "识别到 {tool} 构建目录，{}更新。{}",
         ago(days),
         if shipped {
-            "里面有打包好的应用，请确认不再需要。"
+            "里面有打包好的应用，保留。"
         } else {
-            "下次构建会重新生成，首次会慢一些。"
+            "无法证明全部内容都能重建，保留整个目录。"
         }
-    );
+    ) };
     let target = Target {
         root: root.into(),
         root_key: platform.directory_key(root)?,
@@ -482,11 +502,15 @@ pub(super) fn build(
             registration: registration.map(Into::into),
             head: None,
             dependency: false,
+            proof,
         }),
     };
-    let row = json!({"id":id(),"root":root,"path":relative,"project":project,"kind":BUILD,
-        "bytes":tree.exclusive,"occupied":tree.occupied,"idleDays":days,"selectable":true,
-        "suggested":days >= IDLE_DAYS && !shipped,"reason":reason});
+    let mut row = json!({"id":id(),"root":root,"path":relative,"project":project,"kind":BUILD,
+        "bytes":tree.exclusive,"occupied":tree.occupied,"idleDays":days,"selectable":eligible,
+        "suggested":eligible,"reason":reason});
+    if eligible {
+        row["provenance"] = json!(crate::build_record::METHOD);
+    }
     Ok(Found { target, row })
 }
 
@@ -734,11 +758,12 @@ pub(super) fn dependency(
             registration: registration.map(Into::into),
             head: None,
             dependency: true,
+            proof: None,
         }),
     };
     let row = json!({"id":id(),"root":root,"path":relative,"project":project,"kind":DEPENDENCIES,
-        "bytes":tree.exclusive,"occupied":tree.occupied,"idleDays":days,"selectable":true,"suggested":true,
-        "reason":format!("由 {manager} 安装，锁文件已提交，{}更新。需要联网重新安装：{command}。文件夹里的本地改动会一并移走，可从废纸篓恢复。", ago(days))});
+        "bytes":tree.exclusive,"occupied":tree.occupied,"idleDays":days,"selectable":false,"suggested":false,
+        "reason":format!("由 {manager} 安装，锁文件已提交，{}更新。需要联网重新安装：{command}。锁文件无法证明没有本地改动，保留。", ago(days))});
     Ok(Found { target, row })
 }
 
@@ -789,27 +814,6 @@ pub(super) fn agent_worktree(path: &Path) -> bool {
     })
 }
 
-/// Ignored files are invisible to `git status`, so they need their own proof.
-fn disposable(location: &Path, main: &Path, relative: &str) -> bool {
-    let path = location.join(relative);
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-    if matches!(
-        name,
-        "node_modules" | ".next" | "target" | ".turbo" | "__pycache__" | ".pytest_cache"
-            | ".mypy_cache" | ".ruff_cache" | "next-env.d.ts" | ".DS_Store"
-    ) || name.ends_with(".tsbuildinfo")
-    {
-        return true;
-    }
-    if name == "dist" {
-        return path
-            .parent()
-            .and_then(|p| json_file(&p.join("package.json")))
-            .is_some_and(|c| c["scripts"]["build"].is_string());
-    }
-    duplicated(location, main, relative)
-}
-
 /// A copied setting such as .env loses nothing while the original is identical.
 fn duplicated(location: &Path, main: &Path, relative: &str) -> bool {
     let path = location.join(relative);
@@ -817,9 +821,16 @@ fn duplicated(location: &Path, main: &Path, relative: &str) -> bool {
         let original = main.join(relative);
         for p in [&path, &original] {
             let m = p.symlink_metadata().ok()?;
-            if !m.is_file() || m.len() > 1_048_576 {
+            if !m.is_file() || m.nlink() != 1 || m.len() > 1_048_576
+                || p.canonicalize().ok()?.as_path() != p.as_path()
+            {
                 return None;
             }
+        }
+        let a = path.metadata().ok()?;
+        let b = original.metadata().ok()?;
+        if a.dev() != b.dev() || a.ino() == b.ino() {
+            return None;
         }
         Some(fs::read(&path).ok()? == fs::read(original).ok()?)
     };
@@ -873,6 +884,11 @@ pub(super) fn worktree(
     if !filters.is_empty() {
         return Err("仓库配置了内容过滤程序，未检查改动".into());
     }
+    // Status hides assume-unchanged and skip-worktree entries, even when edited.
+    let (ok, index) = git(registration, location, &["ls-files", "-v", "-z"])?;
+    if !ok || index.split(|b| *b == 0).any(|p| !p.is_empty() && !p.starts_with(b"H ")) {
+        return Err("Git 索引可能隐藏本地改动".into());
+    }
     let (ok, status) = git(
         registration,
         location,
@@ -889,8 +905,8 @@ pub(super) fn worktree(
         };
         let relative = relative.trim_end_matches('/');
         let harmless = match mark {
-            "!! " => disposable(location, main, relative),
-            "?? " => duplicated(location, main, relative),
+            // An ignored directory may contain the only copy of a user file.
+            "!! " | "?? " => duplicated(location, main, relative),
             _ => return Err("有未提交的改动".into()),
         };
         if !harmless {
@@ -935,6 +951,7 @@ pub(super) fn worktree(
             registration: Some(registration.into()),
             head: Some(String::from_utf8_lossy(head.trim_ascii()).into_owned()),
             dependency: false,
+            proof: None,
         }),
     };
     let row = json!({"id":id(),"root":parent,"path":name,"project":main,"kind":WORKTREE,
@@ -944,7 +961,7 @@ pub(super) fn worktree(
     Ok(Found { target, row })
 }
 
-pub(super) fn verify(platform: &dyn Platform, target: &Target, folder: &Folder) -> PResult<()> {
+pub(super) fn verify(platform: &dyn Platform, data: &Path, target: &Target, folder: &Folder) -> PResult<()> {
     let usage = Usage::sample()?;
     let go = || Ok(());
     let actual = if folder.worktree {
@@ -963,8 +980,10 @@ pub(super) fn verify(platform: &dyn Platform, target: &Target, folder: &Folder) 
             &go,
         )?
     } else {
+        if folder.proof.is_none() { return Err("缺少构建凭证".into()); }
         build(
             platform,
+            data,
             &target.root,
             &target.relative,
             folder.registration.as_deref(),
@@ -991,6 +1010,10 @@ pub(super) fn verify(platform: &dyn Platform, target: &Target, folder: &Folder) 
 /// Emptying the Trash can stop halfway and leave a shell with the same identity.
 pub(super) fn intact(platform: &dyn Platform, target: &Target, folder: &Folder) -> PResult<bool> {
     let path = target.path();
+    #[cfg(target_os = "macos")]
+    if let Some((_, expected)) = &folder.proof {
+        return provenance::intact(platform, &path, expected);
+    }
     let marker = folder.worktree.then(|| path.join(".git"));
     let tree = measure(platform, &path, marker.as_deref(), None, &|| Ok(()))?;
     Ok(tree.digest == target.identity.sha256)
@@ -1000,6 +1023,7 @@ pub(super) fn intact(platform: &dyn Platform, target: &Target, folder: &Folder) 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn collect(
     platform: &dyn Platform,
+    data: &Path,
     main: &Path,
     activity: &BTreeMap<PathBuf, i64>,
     usage: &Usage,
@@ -1045,9 +1069,9 @@ pub(super) fn collect(
             let Some(relative) = dir.strip_prefix(&root).ok().and_then(Path::to_str) else {
                 continue;
             };
-            match build(platform, &root, relative, registration.as_deref(), main, usage, check) {
-                Ok(item) if item.target.allocated > 0 => found(item),
-                Ok(_) => {}
+            match build(platform, data, &root, relative, registration.as_deref(), main, usage, check) {
+                Ok(item) if item.target.folder.as_ref().is_some_and(|f| f.proof.is_some()) => found(item),
+                Ok(item) => kept.push(item.row),
                 Err(reason) => {
                     check()?;
                     kept.push(json!({"root":root,"path":relative,"kind":BUILD,
@@ -1068,8 +1092,7 @@ pub(super) fn collect(
                 continue;
             };
             match dependency(platform, &root, relative, registration.as_deref(), main, usage, last, now(), check) {
-                Ok(item) if item.target.allocated > 0 => found(item),
-                Ok(_) => {}
+                Ok(item) => kept.push(item.row),
                 Err(reason) => {
                     check()?;
                     kept.push(json!({"root":root,"path":relative,"kind":DEPENDENCIES,
@@ -1084,6 +1107,16 @@ pub(super) fn collect(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compilation_blocks_a_build_before_it_opens_target() {
+        for tool in ["cargo", "rustc", "rust-analyzer"] {
+            let u = Usage::parse(&format!("p42\nc{tool}\nfcwd\nn/work/app\n"));
+            assert!(!u.inside(Path::new("/work/app/target")));
+            assert!(u.tooling_in(Path::new("/work/app")));
+            assert!(!u.tooling_in(Path::new("/work/another")));
+        }
+    }
 
     #[test]
     fn usage_separates_open_files_servers_and_agents() {
@@ -1198,7 +1231,8 @@ mod tests {
         let repo = npm_repo();
         let found = offer(&repo, &idle(), 0).unwrap();
         assert_eq!(found.row["kind"], DEPENDENCIES);
-        assert_eq!(found.row["suggested"], true);
+        assert_eq!(found.row["suggested"], false);
+        assert_eq!(found.row["selectable"], false);
         assert!(found.target.allocated > 0);
         assert!(found.row["reason"].as_str().unwrap().contains("npm ci"));
     }
@@ -1274,6 +1308,8 @@ mod tests {
         // Another repository inside.
         let repo = npm_repo();
         fs::create_dir(repo.0.join("node_modules/left-pad/.git")).unwrap();
+        // Keep this fixture about nested repositories even if Git setup took over one second.
+        reinstall(&repo, &lock(""));
         assert!(refused(offer(&repo, &idle(), 0)).contains("Git 仓库"));
     }
 
@@ -1350,7 +1386,7 @@ mod tests {
         let folder = found.target.folder.clone().unwrap();
         assert!(folder.dependency);
         // Right now the install is minutes old, so the recheck must refuse for that reason.
-        let reason = verify(&Plain, &found.target, &folder).unwrap_err();
+        let reason = verify(&Plain, &repo.0, &found.target, &folder).unwrap_err();
         assert!(reason.contains("未满 7 天"), "{reason}");
     }
 

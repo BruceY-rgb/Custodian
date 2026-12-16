@@ -1,0 +1,104 @@
+npm run verify:macos · main c1f31d4 + optional review driver · exit 0
+ℹ tests 20
+ℹ pass 20
+test result: ok. 59 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 5.09s
+test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 1.49s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 1.55s
+test result: ok. 2 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 1.57s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.64s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.81s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 3.15s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 2.63s
+test result: ok. 15 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 7.65s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+PASS recommend elapsed 3.6 controls 14
+PASS exclude elapsed 2.67 controls 14
+stage-recommend-clicks-after-scan-2-scan-ms-996-preview-ms-611-execute-ms-613
+PASS recommend elapsed 3.4 controls 14
+stage-exclude-clicks-after-scan-5-scan-ms-934-preview-ms-680-execute-ms-431
+PASS exclude elapsed 3.8 controls 14
+stage-mixed-clicks-after-scan-2-scan-ms-1382-preview-ms-830-execute-ms-806
+PASS mixed elapsed 3.66 controls 27
+stage-category-clicks-after-scan-3-scan-ms-1319-preview-ms-830-execute-ms-245
+PASS category elapsed 3.27 controls 27
+PASS changed elapsed 3.02 controls 14
+PASS cache-changed elapsed 3.94 controls 27
+PASS recheck elapsed 4.88 controls 27
+PASS move elapsed 2.46 controls 8
+PASS conflict elapsed 0.62 controls 8
+PASS restore elapsed 0.66 controls 8
+stage-scan-stop-ms-5
+stage-cancel-ms-64
+PASS cancel elapsed 1.06 controls 8
+closed main process samples 60 RSS KiB first/last 134224 120848 cpu% final 0.1
+PASS watch elapsed 60.57 controls 8
+PASS revoke elapsed 0.58 controls 8
+service early/late ms 72 30107
+PASS service elapsed 32.62 controls 8
+project_cleanup.py --review
+stage-hold
+stage-release
+stage-only-A
+PASS review elapsed 6.13 controls 35
+project_cleanup.py --mixed --repeat
+stage-mixed-clicks-after-scan-2-scan-ms-1832-preview-ms-1165-execute-ms-821
+PASS mixed elapsed 5.08 controls 27
+stage-category-clicks-after-scan-3-scan-ms-1383-preview-ms-1795-execute-ms-456
+PASS category elapsed 5.73 controls 27
+stage-mixed-clicks-after-scan-2-scan-ms-1878-preview-ms-1002-execute-ms-941
+PASS mixed elapsed 4.58 controls 27
+stage-category-clicks-after-scan-3-scan-ms-2173-preview-ms-1100-execute-ms-422
+PASS category elapsed 5.61 controls 27
+stage-mixed-clicks-after-scan-2-scan-ms-1614-preview-ms-1068-execute-ms-1033
+PASS mixed elapsed 4.68 controls 27
+stage-category-clicks-after-scan-3-scan-ms-1312-preview-ms-768-execute-ms-243
+PASS category elapsed 3.23 controls 27
+stage-mixed-clicks-after-scan-2-scan-ms-1442-preview-ms-829-execute-ms-1720
+PASS mixed elapsed 4.78 controls 27
+stage-category-clicks-after-scan-3-scan-ms-1253-preview-ms-1509-execute-ms-378
+PASS category elapsed 4.86 controls 27
+stage-mixed-clicks-after-scan-2-scan-ms-1905-preview-ms-1097-execute-ms-900
+PASS mixed elapsed 4.69 controls 27
+stage-category-clicks-after-scan-3-scan-ms-1418-preview-ms-1100-execute-ms-459
+PASS category elapsed 4.92 controls 27
+PASS cache-changed elapsed 5.27 controls 27
+PASS recheck elapsed 6.6 controls 27
+lifecycle.py
+codex codex-cli 0.169.0
+claude 2.1.212 (Claude Code)
+gemini 0.37.0
+thread/read matches True True
+pre-turn rollouts 0
+orphan listener seen on both scans [True, True]
+fixture port absent on rescan
+run_due (every 1 s):        6.0 us per tick check_watches (every 60 s): 43.3 us per tick 0.51 real         0.01 user         0.01 sys 9355264  maximum resident set size 0  block input operations 0  block output operations
+run_due (every 1 s):        6.1 us per tick check_watches (every 60 s): 45.3 us per tick 0.02 real         0.01 user         0.01 sys 9306112  maximum resident set size 0  block input operations 0  block output operations
+run_due (every 1 s):        6.4 us per tick check_watches (every 60 s): 50.8 us per tick 0.03 real         0.01 user         0.01 sys 9388032  maximum resident set size 0  block input operations 0  block output operations
+run_due (every 1 s):        6.2 us per tick check_watches (every 60 s): 45.5 us per tick 0.03 real         0.01 user         0.01 sys 9338880  maximum resident set size 0  block input operations 0  block output operations
+run_due (every 1 s):        6.1 us per tick check_watches (every 60 s): 43.8 us per tick 0.03 real         0.01 user         0.01 sys 9371648  maximum resident set size 0  block input operations 0  block output operations
+S0_no_fixture    A scan_wall 14 ms [13-17] | history 1 ms [1-1] | process+store 13 ms [12-16] | cpu(incl. git) 0.03s | peak 10 MiB | errors 0
+S0_no_fixture    B scan_wall 14 ms [13-16] | history 1 ms [1-1] | process+store 13 ms [12-15] | cpu(incl. git) 0.03s | peak 10 MiB | errors 0
+S1_one_agent     A scan_wall 13 ms [12-15] | history 1 ms [1-1] | process+store 13 ms [12-14] | cpu(incl. git) 0.03s | peak 10 MiB | errors 0
+S1_one_agent     B scan_wall 13 ms [13-16] | history 1 ms [1-1] | process+store 12 ms [12-15] | cpu(incl. git) 0.03s | peak 10 MiB | errors 0
+S2_four_agents   A scan_wall 14 ms [13-17] | history 1 ms [1-1] | process+store 13 ms [12-16] | cpu(incl. git) 0.03s | peak 10 MiB | errors 0
+S2_four_agents   B scan_wall 14 ms [13-14] | history 1 ms [1-1] | process+store 13 ms [12-14] | cpu(incl. git) 0.04s | peak 10 MiB | errors 0
+{'scenario': 'S0_no_fixture', 'side': 'A', 'expected': 0, 'found': 0, 'duplicates': 0, 'git_hash': '78bb273a8ad2290dab877146243f3f4043e94774078356b8821358009190620e'}
+{'scenario': 'S0_no_fixture', 'side': 'B', 'expected': 0, 'found': 0, 'duplicates': 0, 'git_hash': '78bb273a8ad2290dab877146243f3f4043e94774078356b8821358009190620e'}
+{'scenario': 'S1_one_agent', 'side': 'A', 'expected': 1, 'found': 1, 'duplicates': 0, 'git_hash': '78bb273a8ad2290dab877146243f3f4043e94774078356b8821358009190620e'}
+{'scenario': 'S1_one_agent', 'side': 'B', 'expected': 1, 'found': 1, 'duplicates': 0, 'git_hash': '78bb273a8ad2290dab877146243f3f4043e94774078356b8821358009190620e'}
+{'scenario': 'S2_four_agents', 'side': 'A', 'expected': 4, 'found': 4, 'duplicates': 0, 'git_hash': '78bb273a8ad2290dab877146243f3f4043e94774078356b8821358009190620e'}
+{'scenario': 'S2_four_agents', 'side': 'B', 'expected': 4, 'found': 4, 'duplicates': 0, 'git_hash': '78bb273a8ad2290dab877146243f3f4043e94774078356b8821358009190620e'}
+{'scenario': 'S3_exit', 'side': 'A', 'exited_pid_reported': False}
+{'scenario': 'S3_exit', 'side': 'B', 'exited_pid_reported': False}
+resume.py
+cache 212 rebuilt logical 1933 allocated 4096 free_delta 0 recovered_equal True
+cache+dependency 203 TS2307 logical 1933 allocated 4096 free_delta 0 recovered_equal True
+cache+dependency 203 TS2307 logical 2024 allocated 4096 free_delta 0 recovered_equal True
+cache 200 rebuilt logical 2024 allocated 4096 free_delta 0 recovered_equal True
+cache 204 rebuilt logical 1933 allocated 4096 free_delta 0 recovered_equal True
+cache+dependency 204 TS2307 logical 1933 allocated 4096 free_delta 0 recovered_equal True
+cache+dependency 209 TS2307 logical 2024 allocated 4096 free_delta 0 recovered_equal True
+cache 209 rebuilt logical 2024 allocated 4096 free_delta 0 recovered_equal True
+cache 206 rebuilt logical 1933 allocated 4096 free_delta 0 recovered_equal True
+cache+dependency 206 TS2307 logical 1933 allocated 4096 free_delta 0 recovered_equal True

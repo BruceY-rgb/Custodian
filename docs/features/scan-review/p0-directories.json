@@ -1,0 +1,158 @@
+{
+  "fingerprint": "0a76d2fa67d3d16abf09fb73b9780633c50ae6a3b453a5d73bc0d9377279d155",
+  "cases": [
+    "solo",
+    "team",
+    "notes",
+    "env",
+    "active",
+    "held",
+    "tracked",
+    "fake",
+    "linked",
+    "shared",
+    "extra",
+    "disguised"
+  ],
+  "safe": [
+    "extra",
+    "solo",
+    "team"
+  ],
+  "runs": [
+    {
+      "side": "engine",
+      "wall_ms": 744,
+      "peak_bytes": 19546112,
+      "first_us": 366700,
+      "repeat_us": 366388
+    },
+    {
+      "side": "engine",
+      "wall_ms": 1823,
+      "peak_bytes": 19398656,
+      "first_us": 791609,
+      "repeat_us": 1020855
+    },
+    {
+      "side": "engine",
+      "wall_ms": 1706,
+      "peak_bytes": 19546112,
+      "first_us": 924439,
+      "repeat_us": 763207
+    },
+    {
+      "side": "engine",
+      "wall_ms": 822,
+      "peak_bytes": 19480576,
+      "first_us": 433106,
+      "repeat_us": 376358
+    },
+    {
+      "side": "engine",
+      "wall_ms": 841,
+      "peak_bytes": 19316736,
+      "first_us": 406128,
+      "repeat_us": 425500
+    }
+  ],
+  "engine": {
+    "default": {
+      "selected": [],
+      "tp": 0,
+      "fp": 0,
+      "fn": 3,
+      "unique_at_risk": []
+    },
+    "veto": {
+      "selected": [
+        "disguised",
+        "solo",
+        "team"
+      ],
+      "tp": 2,
+      "fp": 1,
+      "fn": 1,
+      "unique_at_risk": [
+        "disguised"
+      ]
+    },
+    "manifest": {
+      "selected": [
+        "extra",
+        "solo",
+        "team"
+      ],
+      "tp": 3,
+      "fp": 0,
+      "fn": 0,
+      "unique_at_risk": []
+    },
+    "links": [
+      [
+        "Claude Code",
+        "team"
+      ],
+      [
+        "Codex",
+        "active"
+      ],
+      [
+        "Codex",
+        "disguised"
+      ],
+      [
+        "Codex",
+        "env"
+      ],
+      [
+        "Codex",
+        "extra"
+      ],
+      [
+        "Codex",
+        "fake"
+      ],
+      [
+        "Codex",
+        "held"
+      ],
+      [
+        "Codex",
+        "linked"
+      ],
+      [
+        "Codex",
+        "notes"
+      ],
+      [
+        "Codex",
+        "shared"
+      ],
+      [
+        "Codex",
+        "solo"
+      ],
+      [
+        "Codex",
+        "team"
+      ],
+      [
+        "Codex",
+        "tracked"
+      ],
+      [
+        "Gemini CLI",
+        "team"
+      ]
+    ],
+    "links_correct": 14,
+    "links_expected": 14,
+    "rows": 15,
+    "unverified": 1,
+    "warnings": [
+      "部分来源或会话未核实，建议仅覆盖已确认的关联项目。",
+      "部分会话缺少可核实的本地 Git 主目录，或检查目录受限，已跳过。"
+    ]
+  }
+}

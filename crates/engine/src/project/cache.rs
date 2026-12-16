@@ -1,5 +1,10 @@
 //! A cache is actionable only if its compiler config, format and input agree.
 use super::*;
+use crate::automatic;
+pub(super) mod incremental;
+pub(super) mod large;
+pub(super) mod shared;
+pub(super) mod stores;
 use std::os::unix::fs::MetadataExt;
 
 pub(super) const REASON: &str =
@@ -9,7 +14,8 @@ pub(super) const TEMP: &str = "node_modules/.tmp";
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Guard {
-    sources: Vec<FileIdentity>,
+    pub(super) sources: Vec<FileIdentity>,
+    pub(super) registry: bool,
     directories: Vec<(String, DirectoryAccess)>,
 }
 
@@ -82,7 +88,7 @@ fn root_indexes(roots: &Value, size: usize) -> Option<Vec<usize>> {
 fn source_proofs<'a>(
     build: &'a Value,
     filename: &str,
-    nested: bool,
+    prefix: &str,
     config: &Value,
 ) -> Option<Vec<(&'a str, &'a str)>> {
     let names = build["fileNames"].as_array()?;
@@ -94,6 +100,8 @@ fn source_proofs<'a>(
         || !names.iter().all(|v| {
             v.as_str().is_some_and(|s| {
                 s.len() < 4096
+                    && (s.starts_with("./") || s.starts_with("../"))
+                    && !s.contains('\\')
                     && !s.chars().any(char::is_control)
                     && [
                         ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".json",
@@ -115,6 +123,7 @@ fn source_proofs<'a>(
             }
             "options"
                 if value.as_object()?.iter().all(|(k, v)| match k.as_str() {
+                    "outDir" => v == "./" && config["compilerOptions"]["outDir"].is_string(),
                     "tsBuildInfoFile" => v
                         .as_str()
                         .is_some_and(|v| v.strip_prefix("./").unwrap_or(v) == filename),
@@ -160,10 +169,16 @@ fn source_proofs<'a>(
     let mut proofs = Vec::with_capacity(indexes.len());
     for idx in indexes {
         let name = names.get(idx)?.as_str()?;
-        let relative = name.strip_prefix(if nested { "../../" } else { "./" })?;
-        if ![".tsx", ".ts", ".cts", ".mts"]
-            .iter()
-            .any(|suffix| relative.ends_with(suffix))
+        let relative = name.strip_prefix(prefix)?;
+        let javascript = config["compilerOptions"]["allowJs"] == true
+            && build["options"]["allowJs"] == true
+            && [".js", ".jsx", ".mjs", ".cjs"]
+                .iter()
+                .any(|suffix| relative.ends_with(suffix));
+        if !javascript
+            && ![".tsx", ".ts", ".cts", ".mts"]
+                .iter()
+                .any(|suffix| relative.ends_with(suffix))
             || relative.split('/').any(|c| {
                 c.is_empty()
                     || c.starts_with('.')
@@ -257,6 +272,26 @@ fn matches_config(config: &Value, relative: &str, nested: bool) -> bool {
     {
         return false;
     }
+    // tsc without rootDir/outFile places the incremental index in outDir.
+    // Require explicitly listed inputs, and check the emitted relative path too.
+    if let Some(dir) = opts.get("outDir") {
+        return nested
+            && config["files"].is_array()
+            && ![
+                "rootDir",
+                "out",
+                "outFile",
+                "tsBuildInfoFile",
+                "declarationDir",
+            ]
+            .iter()
+            .any(|k| opts.contains_key(*k))
+            && dir.as_str().is_some_and(|s| {
+                relative.rsplit_once('/').is_some_and(|(parent, _)| {
+                    s.strip_prefix("./").unwrap_or(s).trim_end_matches('/') == parent
+                })
+            });
+    }
     match opts.get("tsBuildInfoFile") {
         Some(file) => file
             .as_str()
@@ -270,13 +305,13 @@ fn matches_config(config: &Value, relative: &str, nested: bool) -> bool {
     }
 }
 
-fn read(
+fn open_checked(
     platform: &dyn Platform,
     path: &Path,
     owner: &fs::Metadata,
     limit: u64,
     check: &dyn Fn() -> PResult<()>,
-) -> PResult<(FileIdentity, Vec<u8>, fs::Metadata)> {
+) -> PResult<(String, fs::File, fs::Metadata)> {
     check()?;
     let m = path.symlink_metadata().map_err(|_| UNKNOWN)?;
     if !m.is_file()
@@ -288,6 +323,13 @@ fn read(
         || path.canonicalize().map_err(err)? != path
     {
         return Err(UNKNOWN.into());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt as _;
+        if m.st_flags() & 0x4000_0000 != 0 {
+            return Err("尚未下载的 iCloud 文件，已跳过".into());
+        }
     }
     let key = platform.file_key(path)?;
     let mut options = fs::OpenOptions::new();
@@ -306,15 +348,40 @@ fn read(
     if (opened.dev(), opened.ino()) != (m.dev(), m.ino()) {
         return Err(UNKNOWN.into());
     }
-    let mut bytes = Vec::new();
-    file.take(limit + 1).read_to_end(&mut bytes).map_err(err)?;
+    Ok((key, file, m))
+}
+
+fn still_same(
+    platform: &dyn Platform,
+    path: &Path,
+    key: &str,
+    m: &fs::Metadata,
+    bytes: u64,
+) -> PResult<()> {
     let after = path.symlink_metadata().map_err(err)?;
-    if bytes.len() as u64 != m.len()
+    if bytes != m.len()
+        || !after.is_file()
+        || after.nlink() != 1
+        || after.len() != m.len()
         || platform.file_key(path)? != key
         || (m.ctime(), m.ctime_nsec()) != (after.ctime(), after.ctime_nsec())
     {
         return Err(UNKNOWN.into());
     }
+    Ok(())
+}
+
+fn read(
+    platform: &dyn Platform,
+    path: &Path,
+    owner: &fs::Metadata,
+    limit: u64,
+    check: &dyn Fn() -> PResult<()>,
+) -> PResult<(FileIdentity, Vec<u8>, fs::Metadata)> {
+    let (key, file, m) = open_checked(platform, path, owner, limit, check)?;
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes).map_err(err)?;
+    still_same(platform, path, &key, &m, bytes.len() as u64)?;
     let identity = FileIdentity {
         key,
         sha256: format!("{:x}", Sha256::digest(&bytes)),
@@ -323,88 +390,47 @@ fn read(
     Ok((identity, bytes, m))
 }
 
-pub(super) fn candidate(
+type Evidence = (FileIdentity, Vec<FileIdentity>);
+
+fn typescript(
     platform: &dyn Platform,
     root: &Path,
     relative: &str,
+    base: &fs::Metadata,
+    data: &[u8],
     check: &dyn Fn() -> PResult<()>,
-) -> PResult<Target> {
-    let path = root.join(relative);
-    let name = path.file_name().and_then(|s| s.to_str()).ok_or(UNKNOWN)?;
+) -> PResult<Evidence> {
+    let name = relative.rsplit('/').next().ok_or(UNKNOWN)?;
     let stem = name.strip_suffix(".tsbuildinfo").ok_or(UNKNOWN)?;
-    if !matches!(
-        stem,
-        "tsconfig"
-            | "tsconfig.app"
-            | "tsconfig.node"
-            | "tsconfig.build"
-            | "tsconfig.web"
-            | "tsconfig.test"
-    ) {
-        return Err(UNKNOWN.into());
-    }
-    let nested = relative == format!("{TEMP}/{name}");
-    if !nested && name != relative {
-        return Err(UNKNOWN.into());
-    }
-    let base = root.symlink_metadata().map_err(err)?;
-    if root.starts_with("/Volumes")
-        || !std::env::home_dir()
-            .and_then(|p| p.metadata().ok())
-            .is_some_and(|m| m.uid() == base.uid() && m.dev() == base.dev())
-    {
-        return Err(UNKNOWN.into());
-    }
-    let parent = path.parent().ok_or(UNKNOWN)?;
-    let directories = || -> PResult<Vec<_>> {
-        let mut paths = vec![root.to_owned(), root.join(".git")];
-        if nested {
-            paths.extend([root.join("node_modules"), parent.to_owned()]);
-        }
-        let mut keys = Vec::new();
-        for p in paths {
-            let m = p.symlink_metadata().map_err(err)?;
-            if !m.is_dir() || m.dev() != base.dev() || m.uid() != base.uid() {
-                return Err(UNKNOWN.into());
-            }
-            if nested
-                && p.starts_with(root.join("node_modules"))
-                && !matches!(p.join(".git").symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
-            {
-                return Err(UNKNOWN.into());
-            }
-            keys.push((
-                platform.directory_key(&p)?,
-                DirectoryAccess {
-                    uid: m.uid(),
-                    gid: m.gid(),
-                    mode: m.mode(),
-                },
-            ));
-        }
-        Ok(keys)
+    let prefix = match relative.matches('/').count() {
+        0 => "./",
+        1 => "../",
+        2 => "../../",
+        _ => return Err(UNKNOWN.into()),
     };
-    let before = directories()?;
     let (manifest, config, _) = read(
         platform,
         &root.join(format!("{stem}.json")),
-        &base,
+        base,
         1024 * 1024,
         check,
     )?;
     let config: Value = serde_json::from_slice(&config).map_err(|_| UNKNOWN)?;
-    if !matches_config(&config, relative, nested) {
+    if !matches_config(&config, relative, prefix != "./") {
         return Err(UNKNOWN.into());
     }
-    inventory::require_ignored(root, relative)?;
-    let (identity, data, m) = read(platform, &path, &base, 8 * 1024 * 1024, check)?;
-    let build: Value = serde_json::from_slice(&data).map_err(|_| UNKNOWN)?;
+    let build: Value = serde_json::from_slice(data).map_err(|_| UNKNOWN)?;
+    if config["compilerOptions"].get("outDir").is_some()
+        && (build["options"]["outDir"] != "./" || build["options"].get("tsBuildInfoFile").is_some())
+    {
+        return Err(UNKNOWN.into());
+    }
     // tsc emits a compact JSON object. Reject duplicate fields that a
     // normal JSON parser would silently overwrite.
     if serde_json::to_vec(&build).map_err(err)?.len() != data.len() {
         return Err(UNKNOWN.into());
     }
-    let inputs = source_proofs(&build, name, nested, &config).ok_or(UNKNOWN)?;
+    let inputs = source_proofs(&build, name, prefix, &config).ok_or(UNKNOWN)?;
     let mut sources = Vec::with_capacity(inputs.len());
     let mut budget = 8 * 1024 * 1024;
     for (input, hash) in inputs {
@@ -424,7 +450,7 @@ pub(super) fn candidate(
         let (source, _, _) = read(
             platform,
             &root.join(input),
-            &base,
+            base,
             std::cmp::min(4 * 1024 * 1024, budget),
             check,
         )?;
@@ -438,7 +464,253 @@ pub(super) fn candidate(
         budget -= source.bytes;
         sources.push(source);
     }
-    inventory::ensure_closed(&path)?;
+    Ok((manifest, sources))
+}
+
+fn cargo_evidence(
+    platform: &dyn Platform,
+    root: &Path,
+    path: &Path,
+    base: &fs::Metadata,
+    identity: &FileIdentity,
+    check: &dyn Fn() -> PResult<()>,
+    memo: &mut large::Memo,
+    role: large::Role,
+) -> PResult<Evidence> {
+    let (manifest, config, _) = read(platform, &root.join("Cargo.toml"), base, 1024 * 1024, check)?;
+    #[cfg(target_os = "macos")]
+    {
+        let parsed: toml::Value =
+            toml::from_str(std::str::from_utf8(&config).map_err(err)?).map_err(|_| UNKNOWN)?;
+        if !["package", "workspace"]
+            .iter()
+            .any(|k| parsed.get(*k).is_some_and(toml::Value::is_table))
+        {
+            return Err(UNKNOWN.into());
+        }
+    }
+    let (tag, marker, _) = read(
+        platform,
+        &root.join("target/CACHEDIR.TAG"),
+        base,
+        4096,
+        check,
+    )?;
+    if !marker.starts_with(b"Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.") {
+        return Err(UNKNOWN.into());
+    }
+    let lib = path.with_extension("rlib");
+    let dep = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .and_then(|s| s.strip_prefix("lib"))
+        .ok_or(UNKNOWN)?;
+    let (deps, rules, _) = read(
+        platform,
+        &path.with_file_name(format!("{dep}.d")),
+        base,
+        1024 * 1024,
+        check,
+    )?;
+    let rules = std::str::from_utf8(&rules).map_err(|_| UNKNOWN)?;
+    for output in [path, &lib] {
+        let prefix = format!("{}: ", output.to_str().ok_or(UNKNOWN)?);
+        if !rules
+            .lines()
+            .any(|line| line.starts_with(&prefix) && line.len() > prefix.len())
+        {
+            return Err(UNKNOWN.into());
+        }
+    }
+    let library = large::stream(memo, platform, &lib, base, role, check)?;
+    if library.digest != identity.sha256 {
+        return Err(UNKNOWN.into());
+    }
+    Ok((manifest, vec![tag, deps, library.identity]))
+}
+
+pub(super) fn candidate(
+    platform: &dyn Platform,
+    root: &Path,
+    relative: &str,
+    check: &dyn Fn() -> PResult<()>,
+    scan: Option<(&folder::Usage, &mut shared::Scan)>,
+) -> PResult<Target> {
+    if !automatic::cache_path(relative) {
+        return Err(UNKNOWN.into());
+    }
+    let path = root.join(relative);
+    let cargo = relative.ends_with(".rmeta");
+    let npm = relative == automatic::NPM;
+    let blob = automatic::npm_blob(relative);
+    let store = automatic::store_copy(relative);
+    let object = automatic::incremental(relative).is_some();
+    let base = root.symlink_metadata().map_err(err)?;
+    if root.starts_with("/Volumes")
+        || !std::env::home_dir()
+            .and_then(|p| p.metadata().ok())
+            .is_some_and(|m| m.uid() == base.uid() && m.dev() == base.dev())
+    {
+        return Err(UNKNOWN.into());
+    }
+    let parent = path.parent().ok_or(UNKNOWN)?;
+    let directories = || -> PResult<Vec<_>> {
+        let mut paths = vec![root.to_owned(), root.join(".git")];
+        let mut cursor = root.to_owned();
+        for name in parent.strip_prefix(root).map_err(err)? {
+            cursor.push(name);
+            paths.push(cursor.clone());
+        }
+        let mut keys = Vec::new();
+        for p in paths {
+            let m = p.symlink_metadata().map_err(err)?;
+            if !m.is_dir() || m.dev() != base.dev() || m.uid() != base.uid() {
+                return Err(UNKNOWN.into());
+            }
+            if p != root
+                && p != root.join(".git")
+                && !matches!(p.join(".git").symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
+            {
+                return Err(UNKNOWN.into());
+            }
+            keys.push((
+                platform.directory_key(&p)?,
+                DirectoryAccess {
+                    uid: m.uid(),
+                    gid: m.gid(),
+                    mode: m.mode(),
+                },
+            ));
+        }
+        Ok(keys)
+    };
+    let before = directories()?;
+    let fresh;
+    let (usage, mut catalog) = match scan {
+        Some((sample, catalog)) => (sample, Some(catalog)),
+        None => {
+            fresh = folder::Usage::sample()?;
+            (&fresh, None)
+        }
+    };
+    if catalog
+        .as_ref()
+        .is_some_and(|c| !c.ignored.contains(relative))
+    {
+        return Err("只处理明确被 Git 忽略且未跟踪的文件".into());
+    }
+    if usage.inside(&path)
+        || usage.tooling_in(root)
+        || (cargo && usage.inside(&path.with_extension("rlib")))
+    {
+        return Err("项目工具正在运行，保留缓存".into());
+    }
+    let discovery = catalog.is_some();
+    let discovered = if store {
+        catalog
+            .as_deref_mut()
+            .map(|c| c.stores.remove(&path).ok_or(UNKNOWN))
+            .transpose()?
+    } else {
+        None
+    };
+    let mut fresh_memo = large::Memo::default();
+    let memo = catalog
+        .as_deref_mut()
+        .map(|c| &mut c.memo)
+        .unwrap_or(&mut fresh_memo);
+    let mut extra = None;
+    let (identity, data, m, allocated, integrity) = if cargo || blob || store || object {
+        if !discovery {
+            inventory::require_ignored(root, relative)?;
+        }
+        let role = if store {
+            large::Role::Store
+        } else if object {
+            large::Role::Object
+        } else if blob {
+            large::Role::Blob
+        } else {
+            large::Role::Metadata
+        };
+        let file = large::stream(memo, platform, &path, &base, role, check)?;
+        if store {
+            extra = Some(stores::evidence(
+                platform, root, relative, &base, &file, usage, check, memo, discovered,
+            )?)
+        }
+        if object {
+            extra = Some(incremental::evidence(
+                platform,
+                root,
+                relative,
+                &base,
+                &file.identity,
+                usage,
+                check,
+                memo,
+            )?)
+        }
+        (
+            file.identity,
+            Vec::new(),
+            file.meta,
+            file.private,
+            file.digest,
+        )
+    } else {
+        let (identity, data, m) = read(platform, &path, &base, 8 * 1024 * 1024, check)?;
+        let allocated = m.blocks() * 512;
+        (identity, data, m, allocated, String::new())
+    };
+    require_plain_data(&path)?;
+    #[cfg(target_os = "macos")]
+    provenance::attrs(&path)?;
+    let mut registry = false;
+    let (manifest, sources) = if let Some(evidence) = extra {
+        evidence
+    } else if cargo {
+        cargo_evidence(
+            platform,
+            root,
+            &path,
+            &base,
+            &identity,
+            check,
+            memo,
+            large::Role::Library,
+        )?
+    } else if blob {
+        let (evidence, global) = large::npm_evidence(
+            platform, root, relative, &base, &identity, &integrity, usage, check, catalog,
+        )?;
+        registry = global;
+        evidence
+    } else if npm {
+        let (manifest, package, _) = read(
+            platform,
+            &root.join("package.json"),
+            &base,
+            1024 * 1024,
+            check,
+        )?;
+        let (lock_id, lock, _) = read(
+            platform,
+            &root.join("package-lock.json"),
+            &base,
+            8 * 1024 * 1024,
+            check,
+        )?;
+        automatic::npm_index(&package, &lock, &data).ok_or(UNKNOWN)?;
+        (manifest, vec![lock_id])
+    } else {
+        typescript(platform, root, relative, &base, &data, check)?
+    };
+    // Initial discovery defers the final close check to the end of this scan only.
+    if !discovery {
+        inventory::require_ignored(root, relative)?;
+        inventory::ensure_closed(&path)?;
+    }
     let current = path.symlink_metadata().map_err(err)?;
     if directories()? != before
         || (m.ino(), m.ctime(), m.ctime_nsec())
@@ -453,11 +725,12 @@ pub(super) fn candidate(
         relative: relative.into(),
         identity,
         manifest,
-        allocated: m.blocks() * 512,
+        allocated,
         change_time: (m.ctime(), m.ctime_nsec()),
         guard: None,
         cache_guard: Some(Guard {
             sources,
+            registry,
             directories: before,
         }),
         folder: None,

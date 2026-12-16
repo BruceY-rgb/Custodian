@@ -1,6 +1,6 @@
 [package]
 name = "custodian"
-version = "0.1.0"
+version = "0.1.0-rc.1"
 edition = "2021"
 rust-version = "1.92"
 
@@ -19,3 +19,6 @@ custodian-baseline = { path = "../crates/baseline" }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+dirs = "7"

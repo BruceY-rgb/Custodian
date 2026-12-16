@@ -1,0 +1,154 @@
+2026-12-16 | macOS arm64 | isolated Cargo provenance
+c1f31d4e577a101548b9e5bbe2c1172893b7002a
+ProductName:		macOS
+ProductVersion:		27.2.1
+BuildVersion:		26B131
+v26.13.1
+rustc 1.92.0 (ded5c06cf 2025-12-08)
+cargo 1.92.0 (344c4567c 2025-10-21)
+Source and test SHA-256 (build provenance stage)
+3ed14e5944937963413e7a844083f4d82e8dd7418c699c4270b565f5f0733de7  crates/engine/src/build_record.rs
+254ca97e02b64aabfeb6a83e00cf58893fe10a50340e51724634be3040b67488  crates/engine/src/lib.rs
+95c93dc8e7a80c0ae46359ff09a2e7ccca69ba182d28cc57426b9bf0b7d2c8f0  crates/engine/src/project.rs
+9eb2abe08dd3418787e0548e7a04424e939e7aafdafa0ed2221782ebcab0eea8  crates/engine/src/project/provenance.rs
+eb55dc346e8bec8632c2aee6b767b42dd369230f4e3a3147087d7ba1d1323227  crates/engine/src/project/folder.rs
+d43a9283dc54aa526734569f5eb7e6f028e3bc9853c74c90b8e0948579bd09b2  crates/engine/Cargo.lock
+22ea9b941e57c8051142f60a8e7e5645bf5c0162644e38da901fd3971a8ea111  crates/platform/Cargo.lock
+ce0e2a5aae6f21538dd809b7a67fbbd6493493fc767a0e9183a9bac5680f4ba6  crates/engine/Cargo.toml
+c8c111350010563c32fe84bc09ea0b5e504fd54e1fa86f555a22747cb7f21aa1  crates/platform/tests/process_attribution.rs
+a4e55d5dd2c545222a66771a3c453f252fa3aafdf3d730b811e5e40bda37b121  src-tauri/Cargo.toml
+8cbc63a53ce1a8b2347acf26960294d6930c839a2d1aee292b3e8427ca4c5399  src-tauri/Cargo.lock
+91c1ce54b7d888e1a95fd10665e35e5b8ac7ea12d51f7766255d804a2ae6e7fb  src-tauri/src/main.rs
+7bb17093c779f9d00e34db27832163c0666b154e86022cb479382798a421a2ef  src/simple/app.tsx
+ca233aadffb282e7f21bd1efb4919cdc3274f5669bee97cb77e2286067d21aec  src/simple/review.ts
+76ea83b7f71488fe8817410feb5c8924f3ade9146a0d79a1a2407cde360269d2  src/workspace-model.ts
+20f575cfc1447e3abd93789734f94a636e51b9bf793d92055ab9060ec5607407  acceptance/model.test.cjs
+25e2520358a5ddd7c7ff09132c0dabf73e747f5543d61be6a7e9b14abb31a16b  acceptance/macos/project_cleanup.py
+97ffd14f4c2106bc1507b03d11002ce3098721364f79857f090147184dd49cc1  acceptance/macos/cargo_fixture.py
+929b899009752bc938b5cc80907014b365827f70f248613ca89007534019ebf1  acceptance/macos/simple_cleanup.js
+6f3c185dc6f7a0bca00d5411df4376f66067deda708ebdf6b2b54ecd1ad5a6d9  experiments/scan-review/build_matrix.py
+P0 vs current review_probe (sha256)
+ea13b3ff8dbb872e145db2967be74c97853382d789f9d3498b4e265aa6ea90a2  before
+e0a92104b64d926a5840aa6234de1a2b1fa86d95de812c745ee1eb867f991802  crates/platform/target/release/examples/review_probe
+build_matrix.py | packaged binary, 3 positives, 21 controls, 5 refused at creation
+issuance 24 rejected 5 setup_seconds 11.05
+before 0 selected [] first_repeat_us 1414604 1156440
+after 0 selected ['module', 'solo', 'team'] first_repeat_us 1792617 1145067
+after 1 selected ['module', 'solo', 'team'] first_repeat_us 1062060 1127785
+before 1 selected [] first_repeat_us 474019 450141
+before 2 selected [] first_repeat_us 452372 431300
+after 2 selected ['module', 'solo', 'team'] first_repeat_us 892008 794063
+after 3 selected ['module', 'solo', 'team'] first_repeat_us 915229 931818
+before 3 selected [] first_repeat_us 525061 505055
+before 4 selected [] first_repeat_us 498399 533210
+after 4 selected ['module', 'solo', 'team'] first_repeat_us 958255 876119
+bench.py, 12 historical directories, matched input digest
+  "fingerprint": "0a76d2fa67d3d16abf09fb73b9780633c50ae6a3b453a5d73bc0d9377279d155",
+    "default": {
+      "selected": [],
+      "tp": 0,
+      "fp": 0,
+      "fn": 3,
+      "unique_at_risk": []
+    },
+  "fingerprint": "0a76d2fa67d3d16abf09fb73b9780633c50ae6a3b453a5d73bc0d9377279d155",
+    "default": {
+      "selected": [],
+      "tp": 0,
+      "fp": 0,
+      "fn": 3,
+      "unique_at_risk": []
+    },
+cache_matrix.py
+batch 0 scan_us 10989211 expected 20 selected 20 misses [] wrong []
+batch 0 scan_us 13127489 expected 20 selected 20 misses [] wrong []
+batch 1 scan_us 11696060 expected 20 selected 20 misses [] wrong []
+batch 1 scan_us 10558908 expected 20 selected 20 misses [] wrong []
+independent reviews | output after corrections
+selected [('positive', 'target')]
+selected [('positive', 'target')]
+issuance rejected external 构建引用了外部输入，保留
+selected [('clean', True)]
+selected [('clean', True)]
+clean selected one
+retained child rejected
+retained whole rejected
+cache mislabeled target, missing provenance rejected
+overlap reported twice rejected
+fixture process named cargo in project cwd after additional guard
+busy []
+idle ['positive']
+Initial gate failure and targeted repeated regression (same tests, distinct temp dirs)
+test two_concurrent_agents_are_two_readings_not_one_shared_session ... FAILED
+called `Result::unwrap()` on an `Err` value: Os { code: 2, kind: NotFound, message: "No such file or directory" }
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.67s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.70s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.71s
+npm run verify:macos | exit 0. Native automation | simple 8 / legacy 7 / controls 7
+PASS auto elapsed 5.03 controls 27
+PASS exclude elapsed 5.4 controls 14
+PASS partial elapsed 4.92 controls 14
+PASS preferences elapsed 8.5 controls 35
+PASS resume elapsed 1.2 controls 35
+PASS build elapsed 3.21 controls 20
+PASS build-resume elapsed 1.19 controls 20
+PASS build-changed elapsed 3.91 controls 20
+PASS recommend elapsed 4.46 controls 14
+PASS exclude elapsed 5.16 controls 14
+PASS mixed elapsed 5.57 controls 27
+PASS category elapsed 8.21 controls 27
+PASS changed elapsed 8.82 controls 14
+PASS cache-changed elapsed 11.3 controls 27
+PASS recheck elapsed 17.1 controls 27
+PASS move elapsed 3.76 controls 8
+PASS conflict elapsed 1.22 controls 8
+PASS restore elapsed 1.28 controls 8
+stage-scan-stop-ms-6
+stage-cancel-ms-69
+PASS cancel elapsed 2.04 controls 8
+closed main process samples 60 RSS KiB first/last 131296 96304 cpu% final 0.2
+PASS watch elapsed 61.39 controls 8
+PASS revoke elapsed 0.87 controls 8
+service early/late ms 85 30099
+PASS service elapsed 34.3 controls 8
+npm run verify | final process guard
+ℹ tests 25
+ℹ pass 25
+test result: ok. 65 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 5.24s
+test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.08s
+test result: ok. 2 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 4.22s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.76s
+test result: ok. 16 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 13.06s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+Native isolated folder and DMG cases (ignored by default)
+test native_folder_round_trip ...
+test native_folder_round_trip ... ok
+test native_receipts_follow_the_trash ...
+test native_receipts_follow_the_trash ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 8.11s
+test native_release_round_trip ... ok
+Local builds | macOS ad hoc | Windows unsigned
+5912ac6dbfc62d3160adb2fe703d660a5bdd11fb03db8b19f3bb155c3d3b1674  artifacts/build-provenance/Custodian.app/Contents/MacOS/custodian
+1ad0635c44050dbb263ad6bb6ef65e883b5aafae357fe2189be59390c8f939f6  artifacts/build-provenance/Custodian-build-provenance-windows-x64.zip
+9b5f74dbcbd047bec1e964969780252fafed0940712dd60d61a0037a11c65803  custodian.exe
+86545b66cdb0603bc26b626fb9ad610cb6e71f28d468f5ea66df23b03dda96d5  WebView2Loader.dll
+4d4ea33fd984ac5fdaa98415bb72ef60cdb77a1a7ae974037e6b696a6c0d4836  libunwind.dll
+After Cargo process guard: --simple
+PASS auto elapsed 5.73 controls 27
+PASS exclude elapsed 5.57 controls 14
+PASS partial elapsed 5.38 controls 14
+PASS preferences elapsed 10.65 controls 35
+PASS resume elapsed 1.17 controls 35
+PASS build elapsed 3.64 controls 20
+PASS build-resume elapsed 1.08 controls 20
+PASS build-changed elapsed 3.74 controls 20
+After Cargo process guard: --recommend
+PASS recommend elapsed 5.3 controls 14
+PASS exclude elapsed 6.83 controls 14
+PASS mixed elapsed 6.64 controls 27
+PASS category elapsed 5.28 controls 27
+PASS changed elapsed 4.65 controls 14
+PASS cache-changed elapsed 5.12 controls 27
+PASS recheck elapsed 7.27 controls 27
+Packaged GUI launch.py, same binary | BLOCKED
+closed test required; existing instance left untouched

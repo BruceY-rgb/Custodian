@@ -173,11 +173,24 @@ fn only_clean_pushed_idle_agent_worktrees_are_offered() {
     }
     let lab = Lab::new();
     let idle = lab.worktree("idle");
-    fs::create_dir(idle.join("node_modules")).unwrap();
-    fs::write(idle.join("node_modules/dep.js"), vec![1; 8192]).unwrap();
+    let nested = lab.worktree("nested");
+    fs::create_dir(nested.join("node_modules")).unwrap();
+    fs::write(nested.join("node_modules/notes.md"), "only copy").unwrap();
+    lab.settle(&nested, "nested", 30);
     fs::write(idle.join(".env"), "KEY=sample").unwrap();
     lab.settle(&idle, "idle", 30);
 
+    for (name, flag) in [("skip", "--skip-worktree"), ("assume", "--assume-unchanged")] {
+        let path = lab.worktree(name);
+        git(&path, &["update-index", flag, "source.txt"]);
+        fs::write(path.join("source.txt"), "only change").unwrap();
+        lab.settle(&path, name, 30);
+    }
+    let alias = lab.worktree("alias");
+    fs::create_dir(alias.join("private")).unwrap();
+    fs::write(alias.join("private/note"), "only copy").unwrap();
+    std::os::unix::fs::symlink(alias.join("private"), lab.repo.join("private")).unwrap();
+    lab.settle(&alias, "alias", 30);
     let edited = lab.worktree("edited");
     fs::write(edited.join("source.txt"), "changed").unwrap();
     lab.settle(&edited, "edited", 30);
@@ -221,6 +234,10 @@ fn only_clean_pushed_idle_agent_worktrees_are_offered() {
     assert_eq!(offered[0]["suggested"], false);
     assert_eq!(offered[0]["branch"], "idle");
     for (name, reason) in [
+        ("alias", "本地文件：private/note"),
+        ("skip", "Git 索引"),
+        ("assume", "Git 索引"),
+        ("nested", "本地文件：node_modules"),
         ("edited", "有未提交的改动"),
         ("untracked", "本地文件：notes.txt"),
         ("unpushed", "尚未推送"),
@@ -277,15 +294,23 @@ fn build_output_needs_its_generator_git_and_idle_proof() {
 
     let mut e = lab.open();
     let report = lab.scan(&mut e);
-    let build = item(&report, "target").unwrap();
-    assert_eq!(build["suggested"], true);
+    let retained = |e: &mut Engine, report: &Value, path: &str| {
+        assert!(item(report, path).is_none());
+        let row = report["retained"].as_array().unwrap().iter()
+            .find(|i| i["path"] == path).unwrap().clone();
+        assert_eq!(row["selectable"], false);
+        assert!(e.preview_project(report["id"].as_str().unwrap().into(),
+            vec![row["id"].as_str().unwrap().into()]).is_err());
+        row
+    };
+    let build = retained(&mut e, &report, "target");
     let (bytes, occupied) = (
         build["bytes"].as_u64().unwrap(),
         build["occupied"].as_u64().unwrap(),
     );
     assert!(bytes >= 64 * 1024, "{build}");
     assert!(occupied >= bytes + 128 * 1024, "{build}");
-    let packaged = item(&report, "desktop/target").unwrap();
+    let packaged = retained(&mut e, &report, "desktop/target");
     assert_eq!(packaged["suggested"], false);
     assert!(packaged["reason"].as_str().unwrap().contains("打包好的应用"));
     assert!(item(&report, "lib/target").is_none());
@@ -295,7 +320,16 @@ fn build_output_needs_its_generator_git_and_idle_proof() {
     let held = fs::File::open(next.join("BUILD_ID")).unwrap();
     assert!(kept(&lab.scan(&mut e), ".next").contains("正在使用"));
     drop(held);
-    assert_eq!(item(&lab.scan(&mut e), ".next").unwrap()["suggested"], false);
+    let report = lab.scan(&mut e);
+    assert_eq!(retained(&mut e, &report, ".next")["suggested"], false);
+    for path in ["notes.md", ".env", "debug/deps/handwritten.o"] {
+        fs::write(target.join(path), "only copy").unwrap();
+        age(&target, 20);
+        let report = lab.scan(&mut e);
+        assert_eq!(retained(&mut e, &report, "target")["suggested"], false);
+        assert_eq!(fs::read(target.join(path)).unwrap(), b"only copy");
+        fs::remove_file(target.join(path)).unwrap();
+    }
 
     git(&lab.repo, &["add", "-f", "target/debug/deps/lab.o"]);
     let report = lab.scan(&mut e);
@@ -310,8 +344,7 @@ fn native_folder_round_trip() {
         return;
     }
     let lab = Lab::new();
-    let target = lab.repo.join("target");
-    age(&target, 20);
+    let target = lab.worktree("other");
     let idle = lab.worktree("idle");
     let mut e = lab.open();
     let report = lab.scan(&mut e);
@@ -349,7 +382,7 @@ fn native_folder_round_trip() {
         }
         assert_eq!(e.restore_project(id).unwrap()["status"], "已恢复");
     }
-    assert_eq!(fs::metadata(target.join("debug/deps/lab.o")).unwrap().len(), 65536);
+    assert_eq!(fs::read_to_string(target.join("source.txt")).unwrap(), "retained");
     assert_eq!(fs::read_to_string(idle.join("source.txt")).unwrap(), "retained");
     let status = Command::new("/usr/bin/git")
         .args(["status", "--porcelain"])
@@ -402,8 +435,7 @@ fn native_receipts_follow_the_trash() {
         return;
     }
     let lab = Lab::new();
-    let target = lab.repo.join("target");
-    age(&target, 20);
+    let target = lab.worktree("other");
     let mut e = lab.open();
     let state = |e: &mut Engine, id: &str| {
         let rows = e.project_receipts().unwrap();
@@ -418,8 +450,12 @@ fn native_receipts_follow_the_trash() {
     assert_eq!(state(&mut e, id)["canRestore"], true);
     fs::write(trashed(&lab, &moved).join(".DS_Store"), "view").unwrap();
     assert_eq!(e.restore_project(id.into()).unwrap()["status"], "已恢复");
-    assert!(target.join("debug/deps/lab.o").exists());
+    assert!(target.join("source.txt").exists());
+    let view = target.join(".DS_Store");
+    assert_eq!(fs::read(&view).unwrap(), b"view");
+    fs::remove_file(view).unwrap();
 
+    lab.settle(&target, "other", 30);
     // Put back outside the app.
     let report = lab.scan(&mut e);
     let moved = clean(&mut e, &report).remove(0);
@@ -429,11 +465,12 @@ fn native_receipts_follow_the_trash() {
     assert_eq!(row["status"], "已恢复", "{row}");
     assert_eq!(row["canRestore"], false);
 
+    lab.settle(&target, "other", 30);
     // Emptying stopped halfway: the shell keeps its identity but not its files.
     let report = lab.scan(&mut e);
     let moved = clean(&mut e, &report).remove(0);
     let id = moved["id"].as_str().unwrap();
-    fs::remove_file(trashed(&lab, &moved).join("debug/deps/lab.o")).unwrap();
+    fs::remove_file(trashed(&lab, &moved).join("source.txt")).unwrap();
     let row = e.restore_project(id.into()).unwrap();
     assert_eq!(row["status"], "内容不完整", "{row}");
     assert_eq!(row["canRestore"], false);

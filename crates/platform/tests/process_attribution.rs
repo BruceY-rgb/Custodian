@@ -21,9 +21,18 @@ fn fixture(dir: &Path, name: &str) -> PathBuf {
     exe
 }
 fn temp() -> PathBuf {
-    let d = std::env::temp_dir().join(format!("custodian-attr-{}-{}", std::process::id(), std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos()));
-    std::fs::create_dir_all(&d).unwrap();
-    d
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    // Parallel tests can receive the same clock reading. Never share a cleanup root.
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    loop {
+        let name = format!("custodian-attr-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let path = std::env::temp_dir().join(name);
+        match std::fs::create_dir(&path) {
+            Ok(()) => return path,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => panic!("create isolated attribution fixture: {e}"),
+        }
+    }
 }
 fn readings() -> Vec<custodian_engine::ProcessReading> {
     NativePlatform::default().session_processes(&[], &["Claude Code".to_owned()]).unwrap()

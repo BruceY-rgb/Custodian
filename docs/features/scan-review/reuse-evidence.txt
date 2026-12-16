@@ -1,0 +1,258 @@
+2026-12-16 macOS 27.2.1 arm64 working tree on c1f31d4e577a101548b9e5bbe2c1172893b7002a
+v26.13.1
+11.20.0
+cargo 1.92.0 (344c4567c 2025-10-21)
+rustc 1.92.0 (ded5c06cf 2025-12-08)
+Yarn 4.10.3 pnpm 10.20.0 webpack 5.101.3
+LLVM-MinGW 20261202 SHA-256 cbf33e0d169989c45f250c01e22f6db85471def1c53474a9b408419de2f2e4fa
+593887542d52274468ebb25e445ec9e0b62b746a9ef6b635dcb9c4789c4d2d47  before
+4d3cb2b76ec9c846100b604fe5074c2573a63041a05406848fad9306770b05ff  crates/platform/target/release/examples/review_probe
+deec03967cf37377b603a4734bcf50d66ff565b9665f7bcfa3720b42636c5dd0  crates/platform/examples/review_probe.rs
+3e5d85a3ccf2e918376b03d5987a5c096badffcf50c3a003f04771831871cbc2  crates/engine/src/automatic.rs
+9a45b0c118394368855a5c00bd70132d4abb5d3540636863828dff17a430f7ac  crates/engine/src/lib.rs
+cf5ffdfec9b3a200316ed51ecf0ac2f9f73982884146b368204be2d77756eece  crates/engine/src/project.rs
+50f8873eddffa61213e4b58ece8372c92dee2fd62ba1056e35e4036bc0bf7807  crates/engine/src/project/cache.rs
+ed28808a8e6371bd4676466e79382935a4840d8941f2e42aff6b388ba9a52142  crates/engine/src/project/cache/large.rs
+030db226427db4d2aeca22e56948f0e5d043685c4af9db7839f1283417c5ab27  crates/engine/src/project/cache/stores.rs
+6c7df1670926acdb917487ab996016a46e5a43af9828ea7973037c3b73382887  crates/engine/src/project/cache/shared.rs
+41f2a55b529b660170e65194194d9fe42e66b3179fcf97d61152e2545db5c1a7  crates/engine/src/project/cache/incremental.rs
+f26d524ada737dcc9e6c470d13aa4e6966fd60cb10ea36daee9b781dcf8c3986  src/simple/review.ts
+53d1b0b6250c101fa724ff53bc52e7fdd6dd225eecdd2953aad1f9d6aac86c4c  acceptance/model.test.cjs
+ae8ccf2eafa5c6251a62df5059b057721f3e13eb04da7f34239bec0e44af1140  acceptance/macos/reuse_fixture.py
+8d78e6dc66a0a6197c653e2360a249ae5dee4c02981ff2fd5e1f655898226469  acceptance/macos/project_cleanup.py
+51b231630a21b5047e41f1145b9be9042de986017b71c3af75296df0345b7ebd  acceptance/macos/simple_cleanup.js
+39ec07e16e85707842d0dd14eccb16739aa7d25b266fa488154427bc41f580a7  experiments/scan-review/reuse.py
+84b7de95d308cd3df802792f881dbca829cc2aa5ab70947ec711cbc420a5c958  artifacts/reuse/Custodian.app/Contents/MacOS/custodian
+16a0f0f5faf4a067284b04b96a915abf5f15d6edd8bf73f5cfaf454b044c1fec  artifacts/shared-npm/Custodian.app/Contents/MacOS/custodian
+d2c6172eb939821ff30d26fe0a9a442335b931eb42cf385647bd29f92b10bb02  artifacts/reuse/Custodian-reuse-windows-x64.zip
+9185a397b76ddfc578721c68320eac5062f0fb0d14a23346cfc9666e534592a0  custodian.exe
+86545b66cdb0603bc26b626fb9ad610cb6e71f28d468f5ea66df23b03dda96d5  WebView2Loader.dll
+4d4ea33fd984ac5fdaa98415bb72ef60cdb77a1a7ae974037e6b696a6c0d4836  libunwind.dll
+
+native release and engineering gates
+dist/index.html                    0.52 kB │ gzip:  0.34 kB
+dist/assets/index-B1hcpRTq.css    32.89 kB │ gzip:  8.06 kB
+dist/assets/popover-C9TPOvEL.js    7.50 kB │ gzip:  3.04 kB
+dist/assets/index-Cs4U75fN.js     17.85 kB │ gzip:  5.04 kB
+dist/assets/main-CfjRyCWm.js      31.02 kB │ gzip: 10.66 kB
+dist/assets/sound-CPIZiqlY.js    150.45 kB │ gzip: 49.40 kB
+ℹ tests 24
+ℹ pass 24
+ℹ fail 0
+ℹ skipped 0
+test history_actions::tests::latest_desktop_history_options_readonly ... ignored, read-only options probe of an explicitly supplied desktop scan database
+test history_actions::tests::native_isolated_history_actions ... ignored, macOS native Codex 0.169.0, two fresh sessions, loopback model
+test result: ok. 72 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 5.95s
+test macos_native_trash_roundtrip ... ignored, Requires Finder's real current-user Trash and a writable isolated volume
+test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.17s
+test native_folder_round_trip ... ignored, requires macOS Foundation Trash access, only touches generated folders
+test native_receipts_follow_the_trash ... ignored, requires macOS Foundation Trash access, only touches generated folders
+test result: ok. 2 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 8.13s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.93s
+test native_release_round_trip ... ignored, requires macOS Foundation Trash access, only touches an isolated generated DMG
+test result: ok. 16 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 30.23s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
++ /usr/bin/python3 -B acceptance/macos/project_cleanup.py --simple
+Observer timeout multiplier 8
+stage-scan-ms-7973
+stage-preview-ms-2810
+stage-execute-ms-2159
+PASS auto elapsed 17.62 controls 27
+stage-scan-ms-5406
+stage-preview-ms-3584
+stage-preview-ms-2181
+stage-execute-ms-3562
+PASS exclude elapsed 16.56 controls 14
+stage-scan-ms-5173
+stage-preview-ms-2771
+stage-execute-ms-3237
+PASS partial elapsed 13.7 controls 14
+stage-scan-ms-7419
+stage-preview-ms-3412
+stage-preview-ms-3487
+PASS preferences elapsed 27.96 controls 35
+PASS resume elapsed 2.83 controls 35
+stage-scan-ms-3652
+stage-preview-ms-1640
+PASS build elapsed 7.91 controls 20
+PASS build-resume elapsed 2.3 controls 20
+stage-scan-ms-4826
+stage-preview-ms-1430
+PASS build-changed elapsed 8.83 controls 20
+stage-scan-ms-3135
+stage-preview-ms-4998
+stage-execute-ms-6478
+PASS daily elapsed 15.81 controls 50
+stage-scan-ms-4875
+stage-preview-ms-5466
+PASS daily-changed elapsed 14.47 controls 50
+space logical/allocated 50076100 50077696
+stage-scan-ms-5273
+stage-preview-ms-4864
+stage-execute-ms-5991
+space total moved, volume delta (unattributed) 50077696 -167936
+PASS space elapsed 18.78 controls 54
+space logical/allocated 50076100 50077696
+stage-scan-ms-4796
+stage-preview-ms-4610
+PASS space-changed elapsed 18.76 controls 54
+stage-scan-ms-4856
+stage-preview-ms-3840
+stage-execute-ms-3919
+shared total moved, volume delta (unattributed) 4202496 -32768
+PASS shared elapsed 14.23 controls 31
+stage-scan-ms-4088
+stage-preview-ms-3622
+PASS shared-changed elapsed 10.7 controls 31
+reuse logical/allocated 3146756 3153920
+stage-scan-ms-4138
+stage-preview-ms-6372
+stage-execute-ms-3863
+reuse total moved, volume delta (unattributed) 3153920 -32768
+PASS reuse elapsed 16.01 controls 56
+reuse logical/allocated 3146756 3153920
+stage-scan-ms-3865
+stage-preview-ms-3833
+PASS reuse-changed elapsed 10.67 controls 56
++ /usr/bin/python3 -B acceptance/macos/project_cleanup.py --recommend
+Observer timeout multiplier 1
+PASS recommend elapsed 9.72 controls 14
+PASS exclude elapsed 11.21 controls 14
+PASS mixed elapsed 13.7 controls 27
+PASS category elapsed 9.84 controls 27
+PASS changed elapsed 11.68 controls 14
+PASS cache-changed elapsed 12.78 controls 27
+PASS recheck elapsed 13.43 controls 27
++ /usr/bin/python3 -B acceptance/macos/project_cleanup.py --cancel --watch --service
+Observer timeout multiplier 8
+PASS move elapsed 4.95 controls 8
+PASS conflict elapsed 1.52 controls 8
+PASS restore elapsed 1.55 controls 8
+stage-scan-stop-ms-21
+stage-cancel-ms-21
+PASS cancel elapsed 2.38 controls 8
+closed main process samples 59 RSS KiB first/last 122352 30752 cpu% final 0.8
+PASS watch elapsed 61.76 controls 8
+PASS revoke elapsed 3.07 controls 8
+service early/late ms 536 30622
+PASS service elapsed 43.1 controls 8
+
+two scans, changes between scans
+PASS unchanged 3 {'hashed': 0, 'reused': 7345080}
+PASS same-size-time-originals 0 {'hashed': 4198324, 'reused': 3146756}
+PASS same-size-time-candidates 0 {'hashed': 3146756, 'reused': 2101024}
+PASS configuration-pnp-ambiguous-session 0 {'hashed': 0, 'reused': 0}
+PASS hardlinked 0 {'hashed': 0, 'reused': 0}
+PASS archive-truncated-manifest-index 0 {'hashed': 0, 'reused': 1049456}
+PASS busy-originals 0 {'hashed': 0, 'reused': 3146756}
+PASS work-products 2 {'hashed': 0, 'reused': 5244056}
+PASS active-local-store-pnp 1 {'hashed': 0, 'reused': 3150480}
+PASS missing-originals 0 {'hashed': 0, 'reused': 0}
+PASS symlink-originals 0 {'hashed': 0, 'reused': 1049456}
+PASS ancestor-config 1 {'hashed': 0, 'reused': 3150480}
+
+retained cache tests
+missing payload.js.map regenerated? false
+missing payload.js regenerated? false
+after append still original? false json unchanged? true
+one 0.pack 14689328 a3db4d444fd76594e1
+one index.pack 32593 14df2d37bae2590864
+two 0.pack 14689328 aae902217d5fd5a5c9
+two index.pack 32593 b1dc7d2089b186d45c
+alone rebuilt true
+
+previous scenarios, functional runs only
+logical/allocated [(40635719, 40636416), (9440372, 9441280)]
+new1 count 2 bytes 50077696 ms [3226.4, 2879.8]
+new first/repeat min median max [(3226.4, 3226.4, 3226.4), (2879.8, 2879.8, 2879.8)]
+truncated-library-and-invalid-index count 0 bytes 0 ms [1938.2, 1346.8]
+same-size-edit count 0 bytes 0 ms [2599.7, 1857.8]
+busy-backups count 0 bytes 0 ms [1568.0, 1786.9]
+busy-targets count 0 bytes 0 ms [2125.7, 1798.2]
+hardlinks count 0 bytes 0 ms [1635.9, 1419.4]
+lock-mismatch count 1 bytes 40636416 ms [2533.1, 2378.6]
+only-offline-copy count 1 bytes 40636416 ms [4182.6, 3182.3]
+linked-cache-parent count 1 bytes 40636416 ms [4956.9, 2832.6]
+extra-data count 0 bytes 0 ms [4085.2, 2683.3]
+intact count 2 bytes 50077696 ms [4994.6, 3173.2]
+apfs-clones count 0 bytes 0 ms [1133.6, 1413.9]
+PASS offline rebuild and reinstall, hashes identical
+two-projects-three-sessions local 2 bytes 4202496 global retained 1 ms [1797.7, 1791.0]
+global change local 0 bytes 0 global retained 0 ms [1299.2, 938.9]
+global change held local 0 bytes 0 global retained 0 ms [1002.1, 1603.1]
+global index local 0 bytes 0 global retained 0 ms [1181.3, 1443.3]
+global index held local 0 bytes 0 global retained 0 ms [1115.7, 993.3]
+local change local 1 bytes 2101248 global retained 1 ms [1730.3, 1539.8]
+local index local 1 bytes 2101248 global retained 1 ms [1790.1, 2380.9]
+lock local 1 bytes 2101248 global retained 1 ms [3044.4, 3060.8]
+override local 1 bytes 2101248 global retained 1 ms [4598.9, 2472.0]
+override local 0 bytes 0 global retained 0 ms [1421.9, 1243.3]
+override local 1 bytes 2101248 global retained 1 ms [3202.2, 1963.4]
+environment local 0 bytes 0 global retained 0 ms [907.3, 830.8]
+orphaned lock records local 0 bytes 0 global retained 0 ms [1312.0, 1689.1]
+hardlink local 0 bytes 0 global retained 0 ms [2075.9, 1266.8]
+missing global local 0 bytes 0 global retained 0 ms [1775.5, 3709.9]
+symlink global local 0 bytes 0 global retained 0 ms [2312.1, 1076.1]
+tracked ignored file local 1 bytes 2101248 global retained 1 ms [2705.3, 3280.6]
+no local copies local 0 bytes 0 global retained 1 ms [1589.7, 1720.7]
+PASS offline ci twice, installed payloads and global identity intact
+real files 46 existing 12 new 10 must retain 24
+pair 1 expected 22 first/repeat ms [4362.9, 2390.2]
+first/repeat min median max [[4362.9, 4362.9, 4362.9], [2390.2, 2390.2, 2390.2]]
+PASS active watch retained entire project
+PASS all four caches regenerated with same SHA-256
+batch 0 scan_us 2350146 expected 20 selected 20 misses [] wrong []
+batch 0 scan_us 1974189 expected 20 selected 20 misses [] wrong []
+batch 1 scan_us 3826290 expected 20 selected 20 misses [] wrong []
+batch 1 scan_us 2783927 expected 20 selected 20 misses [] wrong []
+issuance 24 rejected 5 setup_seconds 19.78
+after 0 selected ['module', 'solo', 'team'] first_repeat_us 1521926 1721137
+after 1 selected ['module', 'solo', 'team'] first_repeat_us 2342875 1789954
+after 2 selected ['module', 'solo', 'team'] first_repeat_us 2003650 1807737
+after 3 selected ['module', 'solo', 'team'] first_repeat_us 4838655 3989617
+after 4 selected ['module', 'solo', 'team'] first_repeat_us 3479667 2974378
+
+release probe alternating runs, microseconds and bytes
+input logical/allocated [(1562631, 1564672), (544098, 544768), (4195184, 4198400)] digest 085766603b8fffed2d8e066d60cf57ebb0f8c8ab690a69e80dfacd53dd4b7aee
+before 0 629670 627724 0 None
+after 0 1118948 1187150 6307840 {'hashed': 0, 'reused': 16801098}
+after 1 2058128 1890344 6307840 {'hashed': 0, 'reused': 16801098}
+before 1 928527 885209 0 None
+before 2 938978 1028705 0 None
+after 2 1604077 1500544 6307840 {'hashed': 0, 'reused': 16801098}
+after 3 2524793 1795855 6307840 {'hashed': 0, 'reused': 16801098}
+before 3 789076 710010 0 None
+before 4 880816 834343 0 None
+after 4 1842737 1712447 6307840 {'hashed': 0, 'reused': 16801098}
+before us median/min/max [(880816, 629670, 938978), (834343, 627724, 1028705)]
+after us median/min/max [(1842737, 1118948, 2524793), (1712447, 1187150, 1890344)]
+input logical/allocated [(40635721, 40636416), (9440372, 9441280), (40635721, 40636416), (9440372, 9441280), (40635721, 40636416), (9440372, 9441280)] digest 35c402f666483d32e4b4e8d43612d237c5a116e7d545b287e00c4e61bccccf11
+before 0 5295048 5438437 150233088 None
+after 0 5898761 2365004 150233088 {'hashed': 0, 'reused': 331917819}
+after 1 5211090 2000090 150233088 {'hashed': 0, 'reused': 331917819}
+before 1 5500046 4262082 150233088 None
+before 2 5400933 5048694 150233088 None
+after 2 7386744 3413764 150233088 {'hashed': 0, 'reused': 331917819}
+after 3 5027220 2391101 150233088 {'hashed': 0, 'reused': 331917819}
+before 3 4924523 4753588 150233088 None
+before 4 4261153 4753997 150233088 None
+after 4 5034910 1821713 150233088 {'hashed': 0, 'reused': 331917819}
+before us median/min/max [(5295048, 4261153, 5500046), (4753997, 4262082, 5438437)]
+after us median/min/max [(5211090, 5027220, 7386744), (2365004, 1821713, 3413764)]
+
+offline installation and rebuild
+PASS offline Yarn2 4c04561befdf653aef017a42ac5addf68ea943cdfca6bdee5ce04e04e8139f54
+PASS offline Pnpm 4c04561befdf653aef017a42ac5addf68ea943cdfca6bdee5ce04e04e8139f54
+PASS offline Rust 309ed5aabbd22b7d999bd587213137f0a4a14cbac97711aa24867e274eea3b92
+
+launch timing, app bundles
+before {"columns": ["host_open_ms", "rss_MiB_at_2s", "cpu_percent_at_2s"], "median": [786.3, 97.05, 6.5], "runs": [[1636.7, 97.23, 6.5], [751.9, 97.05, 10.1], [996.9, 87.28, 10.4], [691.5, 95.67, 4.4], [786.3, 97.62, 3.9]]}
+after {"columns": ["host_open_ms", "rss_MiB_at_2s", "cpu_percent_at_2s"], "median": [837.5, 97.3, 6.9], "runs": [[1027.8, 97.78, 12.3], [837.5, 95.7, 3.3], [756.6, 97.3, 8.3], [861.2, 101.77, 6.9], [528.3, 89.84, 1.8]]}
+Identifier=local.custodian.m1
+Format=app bundle with Mach-O thin (arm64)
+Signature=adhoc
+TeamIdentifier=not set
+custodian.exe: OK
+WebView2Loader.dll: OK
+libunwind.dll: OK
+No errors detected in compressed data of artifacts/reuse/Custodian-reuse-windows-x64.zip.

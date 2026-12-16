@@ -1,0 +1,169 @@
+P0 local verification 2026-12-16 (isolated fixtures)
+c1f31d4e577a101548b9e5bbe2c1172893b7002a
+ProductName:		macOS
+ProductVersion:		27.2.1
+BuildVersion:		26B131
+arm64
+rustc 1.92.0 (ded5c06cf 2025-12-08)
+v26.13.1
+Source SHA-256 manifest (tracked changes plus new engine probe, review and harness files)
+dc6cc25c125269651a3a913caa353633743b1cb3e0cdf903c722c30e9b0c7433  README.md
+fa038130cf3768de226558328c74131c6b0f4891d2bcbcb00f778cb6d5f973a4  acceptance/macos/project_cleanup.js
+25e8e9803818649201a3c126287673e24af5fbb4b051e3c473b59abd91003131  acceptance/macos/project_cleanup.py
+d85ba407e5a71ea47d1c18a7991352399e0e9630f800df4857359298e4296d09  acceptance/macos/simple_cleanup.js
+3a83a25afe219ecce4cdc93957cef7aa8f245f7d0429cd1dadec22e35f849774  acceptance/model.test.cjs
+16cdd2bbd4a2571b6d4e60304fcee61ac1912d143a171cbba2c04a9745a11de5  crates/engine/src/project.rs
+595a8e68407eb318f4f4044694b3db4413be87c1c79526e1d4bf4186d3083d54  crates/engine/src/project/cache.rs
+6f2ce2995f504517c245896f637c7de8f6a89e3c1744a9a47f85f8dd0786c720  crates/engine/src/project/folder.rs
+58eb66cca80704588f9b6f0701ccdea3683be938a89f8c97a25127c1edf966ee  crates/platform/examples/review_probe.rs
+20aeb8cb97beae295dfb78efab4b008ebd272a8ada7b74f0c156783e3ed96443  crates/platform/tests/folder.rs
+78453d00b57a65c4e67b72d7ed2c1ebaa5d57ec902d6eddb16170395346d0bdc  crates/platform/tests/project.rs
+61627250958f9cbb202a085d07a8e8d0f90c05ac5a6db80611cf3cf29f1e5f12  experiments/scan-review/bench.py
+1c38ae1deaa120a7d89b0ac06eedf29e4aa0941ef8436beeb8041a6f342298d1  experiments/scan-review/cache_matrix.py
+00b0bed479cbaf029e8317be5a7e927dcf95b8e52ba31288bef7a8fb8d32d340  experiments/scan-review/check_labels.py
+ca48fd9a99c3804a177e24f7556a004d75c22a861666875aad86129400dc4cce  experiments/scan-review/index.html
+4ad453f5bbef2fda8274dcf3f0f7c5ddd128b30131b1b6df55fc58bc8ed37245  experiments/scan-review/lifecycle.py
+413034b9a6b4403e31dd85b2996140ef30682b6fac1471a8bf5183141dbd2880  experiments/scan-review/native.js
+1202a19326f95b01b675ab1b528f5bd8bbfe7ef64d42ebe18515f4ae6815b68a  experiments/scan-review/resume.py
+5702bdc22876e920d884a8d8ae0e52a2de88527ca9d51db775798250a4b07b12  experiments/scan-review/selection.js
+4dca1885ebaf8bebd3666fb249a9426e0c2bdb8c85b299b1a6c6d565bddea172  experiments/scan-review/selection.test.cjs
+9fd2a031802d32110a6fe4eb492173f6b51d74f527bf6e01113b3ee4b250546a  experiments/scan-review/ui.cjs
+5ad0e6104d7526adc628e5110f89e694c18da5d4dc123ad83130849d31daf9f7  src-tauri/src/main.rs
+afd4b624382719315105202c079b4c67dd6db8e00087affde7f93bc34a6153b8  src/bridge.ts
+54be98e3debebbbe2b1779b6e21e792372661945e535a1ea6578e65de014518a  src/recommendations.tsx
+d17d1c89fb66c51d83dd1093c6369830c554906c2107ddd6a14a04689ed2adf7  src/simple/api.ts
+fd8e5760dcb711ddf3aec590d27e0aa8ecffa776ce02b4d14858f40df1ec15bf  src/simple/app.tsx
+e7ec6a00c183ef8a7badef93068b319fcaad9baa3f0382095d6090b22e234058  src/simple/popover.tsx
+30a581efd99c2704a84341a1d15905db64529c09fdb5efd0c11692273c6d3ed2  src/simple/review.ts
+c99cfbc702022d50a4fa5c2425fb04ac47197491b9ffbea25a4a5ca50e3120d1  src/workspace-model.ts
+npm run verify:macos (exit 0, default 5 / legacy 7 / controls 7)
+ℹ tests 24
+ℹ pass 24
+test result: ok. 59 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 5.06s
+test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 2 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 2.49s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.71s
+test result: ok. 16 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 7.47s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+stage-scan-ms-1564
+stage-preview-ms-308
+stage-execute-ms-309
+PASS auto elapsed 3.16 controls 27
+stage-scan-ms-1215
+stage-preview-ms-765
+stage-preview-ms-539
+stage-execute-ms-539
+PASS exclude elapsed 3.73 controls 14
+stage-scan-ms-1207
+stage-preview-ms-762
+stage-execute-ms-765
+PASS partial elapsed 3.45 controls 14
+stage-scan-ms-1916
+stage-preview-ms-233
+stage-preview-ms-309
+PASS preferences elapsed 6.8 controls 35
+PASS resume elapsed 0.74 controls 35
+stage-recommend-clicks-after-scan-3-scan-ms-1059-preview-ms-737-execute-ms-677
+PASS recommend elapsed 3.71 controls 14
+stage-exclude-clicks-after-scan-6-scan-ms-1000-preview-ms-676-execute-ms-490
+PASS exclude elapsed 4.0 controls 14
+stage-mixed-clicks-after-scan-3-scan-ms-1703-preview-ms-1407-execute-ms-1325
+PASS mixed elapsed 5.25 controls 27
+stage-category-clicks-after-scan-4-scan-ms-2025-preview-ms-1409-execute-ms-369
+PASS category elapsed 5.05 controls 27
+PASS changed elapsed 4.33 controls 14
+PASS cache-changed elapsed 6.13 controls 27
+PASS recheck elapsed 7.42 controls 27
+PASS move elapsed 3.01 controls 8
+PASS conflict elapsed 0.83 controls 8
+PASS restore elapsed 0.84 controls 8
+stage-scan-stop-ms-65
+stage-cancel-ms-66
+PASS cancel elapsed 1.55 controls 8
+closed main process samples 60 RSS KiB first/last 125904 103872 cpu% final 0.1
+PASS watch elapsed 60.77 controls 8
+PASS revoke elapsed 0.54 controls 8
+service early/late ms 68 30102
+PASS service elapsed 32.42 controls 8
+project_cleanup.py --simple --repeat
+stage-scan-ms-2331
+stage-preview-ms-395
+stage-execute-ms-387
+PASS auto elapsed 4.51 controls 27
+stage-scan-ms-1923
+stage-preview-ms-1082
+stage-preview-ms-695
+stage-execute-ms-691
+PASS exclude elapsed 5.21 controls 14
+stage-scan-ms-2297
+stage-preview-ms-389
+stage-execute-ms-391
+PASS auto elapsed 3.8 controls 27
+stage-scan-ms-1627
+stage-preview-ms-1159
+stage-preview-ms-784
+stage-execute-ms-692
+PASS exclude elapsed 5.15 controls 14
+stage-scan-ms-2490
+stage-preview-ms-398
+stage-execute-ms-396
+PASS auto elapsed 4.0 controls 27
+stage-scan-ms-1726
+stage-preview-ms-1158
+stage-preview-ms-705
+stage-execute-ms-691
+PASS exclude elapsed 5.31 controls 14
+stage-scan-ms-2014
+stage-preview-ms-313
+stage-execute-ms-309
+PASS auto elapsed 3.3 controls 27
+stage-scan-ms-1457
+stage-preview-ms-1014
+stage-preview-ms-768
+stage-execute-ms-692
+PASS exclude elapsed 4.68 controls 14
+stage-scan-ms-2006
+stage-preview-ms-386
+stage-execute-ms-387
+PASS auto elapsed 3.56 controls 27
+stage-scan-ms-1702
+stage-preview-ms-1081
+stage-preview-ms-770
+stage-execute-ms-690
+PASS exclude elapsed 5.14 controls 14
+stage-scan-ms-1693
+stage-preview-ms-994
+stage-execute-ms-843
+PASS partial elapsed 4.38 controls 14
+stage-scan-ms-1683
+stage-preview-ms-232
+stage-preview-ms-231
+PASS preferences elapsed 6.22 controls 35
+PASS resume elapsed 0.67 controls 35
+project_cleanup.py --review
+PASS review elapsed 5.93 controls 35
+platform --test folder -- --ignored --test-threads=1
+test native_folder_round_trip ...
+test native_folder_round_trip ... ok
+test native_receipts_follow_the_trash ...
+test native_receipts_follow_the_trash ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 6.81s
+platform --test project native_release_round_trip -- --ignored --exact
+test native_release_round_trip ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.84s
+cache_matrix.py
+batch 0 scan_us 6383224 expected 20 selected 20 misses [] wrong []
+batch 0 scan_us 7212861 expected 20 selected 20 misses [] wrong []
+batch 1 scan_us 8794183 expected 20 selected 20 misses [] wrong []
+batch 1 scan_us 9115079 expected 20 selected 20 misses [] wrong []
+ui.cjs
+prototype PASS
+default and menu demo PASS
+launch.py (same app binary, preflight BLOCKED)
+closed test required; existing instance left untouched
+Local binaries (macOS codesign --verify --deep --strict passed, Windows unzip -tq and SHA256SUMS passed)
+aa2bae460009e51edab2542c135d1747d11fbc46e18b86711cf7e15d44eed701  artifacts/scan-review/Custodian.app/Contents/MacOS/custodian
+882cc9c5dc118e44939bcdfcef0a3c937ab407461779ca6ddcba0452db2f03d4  artifacts/scan-review/Custodian-P0-windows-x64.zip
+52d89e03ad3b06c1a3d6b6692ab43ee93fe6c4f85a86cad38d4b1dc3bd99c6e7  custodian.exe
+86545b66cdb0603bc26b626fb9ad610cb6e71f28d468f5ea66df23b03dda96d5  WebView2Loader.dll
+4d4ea33fd984ac5fdaa98415bb72ef60cdb77a1a7ae974037e6b696a6c0d4836  libunwind.dll

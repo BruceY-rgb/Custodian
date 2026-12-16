@@ -144,21 +144,10 @@ fn artifact(root: &Path, path: &Path) -> PResult<(File, CString)> {
     let relative = path.strip_prefix(root).map_err(err)?;
     let parent = relative.parent().ok_or("缺少项目目录")?;
     let filename = relative.file_name().ok_or("缺少文件名")?;
-    let cache = matches!(
-        filename.to_str(),
-        Some(
-            "tsconfig.tsbuildinfo"
-                | "tsconfig.app.tsbuildinfo"
-                | "tsconfig.node.tsbuildinfo"
-                | "tsconfig.build.tsbuildinfo"
-                | "tsconfig.web.tsbuildinfo"
-                | "tsconfig.test.tsbuildinfo"
-        )
-    );
-    match parent.to_str() {
-        Some("release") if relative.extension() == Some(OsStr::new("dmg")) => (),
-        Some("" | "node_modules/.tmp") if cache => (),
-        _ => return Err("文件超出限定目录".into()),
+    if !(parent == Path::new("release") && relative.extension() == Some(OsStr::new("dmg")))
+        && !relative.to_str().is_some_and(custodian_engine::automatic::cache_path)
+    {
+        return Err("文件超出限定目录".into());
     }
     let mut dir = directory(root)?;
     for part in parent.iter() {

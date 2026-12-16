@@ -8,6 +8,13 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+sha1 = "0.10"
+base64 = "0.23"
 uuid = { version = "1", features = ["v4"] }
 custodian-scan = { path = "../scan" }
 zstd = { version = "0.13", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+tempfile = "3"
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }

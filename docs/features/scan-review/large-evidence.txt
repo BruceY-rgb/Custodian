@@ -1,0 +1,198 @@
+2026-12-16 macOS 27.2.1 arm64, local only. Working tree on c1f31d4e577a101548b9e5bbe2c1172893b7002a
+v26.13.1
+11.20.0
+cargo 1.92.0 (344c4567c 2025-10-21)
+rustc 1.92.0 (ded5c06cf 2025-12-08)
+Prior release probe from workspace before this round
+13e47cba3e0fb833628305138e763a8fb2e18e4086e0387b277eb37216edbaa0  before
+b9a0f09b979ef8a87027e075e24bef371186f50ed98c2bc5941918553d5373bc  crates/platform/target/release/examples/review_probe
+4e35ebe5b5f3253a70a0ae9b092bf92a7fd41bbb56033c46c8b406dfce37bda4  crates/engine/src/automatic.rs
+5e17a4572fc46ab2841e0d643aa7fb0670878b465144d4d6a6736e4d41c85b8c  crates/engine/src/project.rs
+b3e56c25155d4f3f0cfb030183b15c8932aa6fc45bdc6b9c3b357406df6662f7  crates/engine/src/project/cache.rs
+1df8eb57e05f55578b4618e4e5b7ca6013c085239f15577e31c4418cea338ea1  crates/engine/src/project/cache/large.rs
+bfb8d8064a414c32a7221b4c9b2ae0290b2c45ba3773e2f4e96843d654e1f6b0  crates/engine/src/tests.rs
+d0277da6b6d659bfadf36c6cea0fe7c1cc843148200658910a9b197213c60bdb  crates/engine/Cargo.lock
+f5a524948cbb5bbd5a5be8e7c43f10cbadf23ac936caef1932d3b10c861be906  crates/platform/Cargo.lock
+92480b545668de125284447ff8c7febb3457e75fb81e46695064208472fea5da  src-tauri/Cargo.lock
+2c545e64bf604c7c9937522a739c65c453c586b90fb02d86bf2e8720b6946dab  src/simple/review.ts
+ba148042f2ca58f50d2cfe48ce78715dabcd05ff216319bf420c527a16f6b4b7  acceptance/model.test.cjs
+367e53f1d3bc4f2cf13ffe087e5938407ade70040ba7602341a21ab094a5492d  acceptance/macos/project_cleanup.py
+541e58ca908920537a311fa8a267bd9a11ceea4fad73a4fa584bc211ff222665  acceptance/macos/simple_cleanup.js
+95ffe0d98db56ca3080d6d4c7c460926cdeddbc9ab4c70f27ff348247ce0c6d8  acceptance/macos/space_fixture.py
+d80fa989fae4687cfc4600bc6fbbf99c664cc1447bffffc84c1d14329a7c005a  experiments/scan-review/space.py
+Initial npm offline availability, generated project
+no source, valid cache
+npm ci 0 added 1 package in 137ms
+no source, no cache
+npm ci 254  npm warn tarball tarball data for big-kit@fil
+valid source, no cache
+npm ci 0 added 1 package in 132ms
+ci missing source cached/empty, intact source empty 0 254 0
+Independent counterexamples before fixes
+baseline ['cargo-rlib-v1', 'npm-local-tarball-v1']
+truncated lib + corrupt npm record ['cargo-rlib-v1', 'npm-local-tarball-v1']
+busy npm source ['cargo-rlib-v1', 'npm-local-tarball-v1']
+cloned target []
+Same inputs after fixes
+baseline ['cargo-rlib-v1', 'npm-local-tarball-v1']
+truncated lib + corrupt npm record []
+busy npm source ['cargo-rlib-v1']
+cloned target []
+space.py BEFORE_PROBE
+logical/allocated [(40635719, 40636416), (9440372, 9441280)]
+prior1 count 0 bytes 0 ms [481.4, 438.0]
+new1 count 2 bytes 50077696 ms [1079.0, 1153.1]
+new2 count 2 bytes 50077696 ms [1091.6, 1106.4]
+prior2 count 0 bytes 0 ms [453.8, 377.4]
+prior3 count 0 bytes 0 ms [372.8, 445.9]
+new3 count 2 bytes 50077696 ms [1216.1, 1274.3]
+new4 count 2 bytes 50077696 ms [1421.7, 1249.7]
+prior4 count 0 bytes 0 ms [500.4, 526.4]
+prior5 count 0 bytes 0 ms [669.8, 464.9]
+new5 count 2 bytes 50077696 ms [1336.1, 1257.9]
+prior first/repeat min median max [(372.8, 481.4, 669.8), (377.4, 445.9, 526.4)]
+new first/repeat min median max [(1079.0, 1216.1, 1421.7), (1106.4, 1249.7, 1274.3)]
+truncated-library-and-invalid-index count 0 bytes 0 ms [1853.0, 1047.7]
+same-size-edit count 0 bytes 0 ms [874.8, 740.8]
+busy-backups count 0 bytes 0 ms [394.5, 418.8]
+busy-targets count 0 bytes 0 ms [801.6, 756.3]
+hardlinks count 0 bytes 0 ms [756.6, 597.0]
+lock-mismatch count 1 bytes 40636416 ms [967.4, 976.3]
+only-offline-copy count 1 bytes 40636416 ms [2142.7, 1422.1]
+linked-cache-parent count 1 bytes 40636416 ms [908.0, 834.3]
+extra-data count 0 bytes 0 ms [560.8, 1059.1]
+intact count 2 bytes 50077696 ms [1180.1, 995.6]
+apfs-clones count 0 bytes 0 ms [368.0, 438.7]
+PASS offline rebuild and reinstall, hashes identical
+build_matrix.py SIGNED_MAC_BINARY
+issuance 24 rejected 5 setup_seconds 13.93
+after 0 selected ['module', 'solo', 'team'] first_repeat_us 790414 670642
+after 1 selected ['module', 'solo', 'team'] first_repeat_us 575460 661743
+after 2 selected ['module', 'solo', 'team'] first_repeat_us 778532 847497
+after 3 selected ['module', 'solo', 'team'] first_repeat_us 880863 748793
+after 4 selected ['module', 'solo', 'team'] first_repeat_us 677889 589254
+automatic.py --fresh and cache_matrix.py
+real files 46 existing 12 new 10 must retain 24
+pair 1 expected 22 first/repeat ms [2794.5, 2602.5]
+first/repeat min median max [[2794.5, 2794.5, 2794.5], [2602.5, 2602.5, 2602.5]]
+PASS active watch retained entire project
+PASS all four caches regenerated with same SHA-256
+batch 0 scan_us 2315010 expected 20 selected 20 misses [] wrong []
+batch 0 scan_us 2723408 expected 20 selected 20 misses [] wrong []
+batch 1 scan_us 2373528 expected 20 selected 20 misses [] wrong []
+batch 1 scan_us 1258089 expected 20 selected 20 misses [] wrong []
+verify:macos / engine before adding the final test-only cancellation check
+ℹ tests 22
+ℹ pass 22
+ℹ fail 0
+ℹ skipped 0
+test result: ok. 68 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 5.09s
+test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 2 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 3.67s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.74s
+test result: ok. 16 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 14.37s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
++ /usr/bin/python3 -B acceptance/macos/project_cleanup.py --simple
+Observer timeout multiplier 1
+stage-scan-ms-2481
+stage-preview-ms-688
+stage-execute-ms-686
+PASS auto elapsed 5.85 controls 27
+stage-scan-ms-2600
+stage-preview-ms-766
+stage-preview-ms-533
+stage-execute-ms-461
+PASS exclude elapsed 5.36 controls 14
+stage-scan-ms-2178
+stage-preview-ms-764
+stage-execute-ms-760
+PASS partial elapsed 4.44 controls 14
+stage-scan-ms-2108
+stage-preview-ms-1331
+stage-preview-ms-617
+PASS preferences elapsed 12.39 controls 35
+PASS resume elapsed 0.88 controls 35
+stage-scan-ms-4142
+stage-preview-ms-387
+PASS build elapsed 6.25 controls 20
+PASS build-resume elapsed 0.97 controls 20
+stage-scan-ms-2156
+stage-preview-ms-927
+PASS build-changed elapsed 4.68 controls 20
+stage-scan-ms-3105
+stage-preview-ms-4849
+stage-execute-ms-2990
+PASS daily elapsed 11.87 controls 50
+stage-scan-ms-1773
+stage-preview-ms-2604
+PASS daily-changed elapsed 8.51 controls 50
+space logical/allocated 50076100 50077696
+stage-scan-ms-2339
+stage-preview-ms-2337
+stage-execute-ms-1910
+space total moved, volume delta (unattributed) 50077696 -36864
+PASS space elapsed 7.59 controls 54
+space logical/allocated 50076100 50077696
+stage-scan-ms-5081
+stage-preview-ms-4157
+PASS space-changed elapsed 11.92 controls 54
++ /usr/bin/python3 -B acceptance/macos/project_cleanup.py --recommend
+Observer timeout multiplier 1
+PASS recommend elapsed 9.45 controls 14
+PASS exclude elapsed 10.17 controls 14
+PASS mixed elapsed 7.78 controls 27
+PASS category elapsed 6.3 controls 27
+PASS changed elapsed 8.19 controls 14
+PASS cache-changed elapsed 13.37 controls 27
+PASS recheck elapsed 23.22 controls 27
++ /usr/bin/python3 -B acceptance/macos/project_cleanup.py --cancel --watch --service
+Observer timeout multiplier 8
+PASS move elapsed 3.84 controls 8
+PASS conflict elapsed 1.95 controls 8
+PASS restore elapsed 1.36 controls 8
+stage-scan-stop-ms-15
+stage-cancel-ms-16
+PASS cancel elapsed 2.35 controls 8
+closed main process samples 60 RSS KiB first/last 125280 108160 cpu% final 0.5
+PASS watch elapsed 61.18 controls 8
+PASS revoke elapsed 0.62 controls 8
+service early/late ms 70 30122
+PASS service elapsed 31.71 controls 8
+Extra sandboxed cargo test hit EPERM on project::folder::tests::the_move_time_recheck_uses_the_dependency_rule_not_the_build_rule
+npm run verify / rerun outside restricted sandbox, includes new cancellation test
+dist/index.html                    0.52 kB │ gzip:  0.34 kB
+dist/assets/index-B1hcpRTq.css    32.89 kB │ gzip:  8.06 kB
+dist/assets/popover-DJb-Ub8P.js    7.50 kB │ gzip:  3.04 kB
+dist/assets/index-DbmU2S70.js     17.85 kB │ gzip:  5.04 kB
+dist/assets/main-Dh69QCCZ.js      30.54 kB │ gzip: 10.50 kB
+dist/assets/sound-BzNnBAQL.js    150.45 kB │ gzip: 49.40 kB
+ℹ tests 22
+ℹ pass 22
+ℹ fail 0
+ℹ skipped 0
+test history_actions::tests::latest_desktop_history_options_readonly ... ignored, read-only options probe of an explicitly supplied desktop scan database
+test history_actions::tests::native_isolated_history_actions ... ignored, macOS native Codex 0.169.0, two fresh sessions, loopback model
+test project::cache::large::cancellation_between_chunks_never_returns_partial_evidence ... ok
+test project::folder::tests::the_move_time_recheck_uses_the_dependency_rule_not_the_build_rule ... ok
+test result: ok. 69 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 6.52s
+test macos_native_trash_roundtrip ... ignored, Requires Finder's real current-user Trash and a writable isolated volume
+test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.22s
+test native_folder_round_trip ... ignored, requires macOS Foundation Trash access, only touches generated folders
+test native_receipts_follow_the_trash ... ignored, requires macOS Foundation Trash access, only touches generated folders
+test result: ok. 2 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 8.14s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.17s
+test native_release_round_trip ... ignored, requires macOS Foundation Trash access, only touches an isolated generated DMG
+test result: ok. 16 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 33.27s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+macOS local ad hoc, codesign --verify --deep --strict PASS
+artifacts/large-cache/Custodian.app/Contents/MacOS/custodian: Mach-O 64-bit executable arm64
+Windows x86_64-pc-windows-gnullvm, LLVM-MinGW 20261202, cross build only
+artifacts/large-cache/windows-x64/custodian.exe: PE32+ executable (GUI) x86-64, for MS Windows
+02ef32c81f852093b0aecd74cc85614e774c5e4590547a01e042e67e4231d783  artifacts/large-cache/Custodian.app/Contents/MacOS/custodian
+4b86e57d2b31f17fbbd67072e0dc7c84554753b48faa710b595ac283c5e5901d  artifacts/large-cache/Custodian-large-cache-windows-x64.zip
+f1184b98558498bfde25a953da43eb85e65afa87ab5d8016d9dab3ce1e16b416  custodian.exe
+86545b66cdb0603bc26b626fb9ad610cb6e71f28d468f5ea66df23b03dda96d5  WebView2Loader.dll
+4d4ea33fd984ac5fdaa98415bb72ef60cdb77a1a7ae974037e6b696a6c0d4836  libunwind.dll
+No errors detected in compressed data of artifacts/large-cache/Custodian-large-cache-windows-x64.zip.
+launch.py baseline vs signed candidate
+closed test required; existing instance left untouched

@@ -2,6 +2,8 @@
 
 对应 [产品规格 v0.6 的 M1 验收表](product-spec.md#windows-原生验证)。在 Windows 的非提升账户、本地 NTFS 卷和新 UUID 数据目录复跑。应用可执行文件、数据库、窗口事件、验收观察结果和内存原始采样共同标识本次运行。开发机为 Apple Silicon macOS，Windows 原生验收待执行。
 
+> 2026-12-16 更新。下文和 `acceptance/windows/run.py` 记录旧工作台的隔离样例。当前默认入口及平台范围见[自动推荐验证](features/scan-review/automatic.md)。Windows 真机仍待验证。
+
 ## 本次结果 · 2026-12-07
 
 Windows 原生通过项为 **0 / 4**。本次工作区没有配置可用的原生 Windows 运行环境。以下结果来自不同入口，各自保留运行条件。

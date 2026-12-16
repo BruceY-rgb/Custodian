@@ -1,0 +1,178 @@
+2026-12-16 | macOS arm64 | automatic recommendations
+c1f31d4e577a101548b9e5bbe2c1172893b7002a
+ProductName:		macOS
+ProductVersion:		27.2.1
+BuildVersion:		26B131
+arm64
+v26.13.1
+11.20.0
+Version 5.9.3
+rustc 1.92.0 (ded5c06cf 2025-12-08)
+cargo 1.92.0 (344c4567c 2025-10-21)
+Source and tests SHA-256
+e6210f3c40d88adda23babe67714054058f641ea533ecd14547e34c9d78c06d7  crates/engine/src/automatic.rs
+f0a34891bd3af0096d9fcaf627c1922d03d12d828e1db86803a77f4cddc97844  crates/engine/src/lib.rs
+58bb4969961edd4b60afeeb87a0dc5c291c67dd2cb19f1b6a13f1b5ff5d96dd8  crates/engine/src/project.rs
+c1e798f3e08a3d9ff2fccaf98a61931f076ba0776e4ea41f021e63ffea1ac8a2  crates/engine/src/project/cache.rs
+a28271dbc45f6f9b0e3731bf51078f2bb9550c9c38d25255e7bf916fd84f77bd  crates/engine/src/project/folder.rs
+f462f9ef5b1580d948981751827837da67cae976cdf182f9d0cfd431eb87ef5c  crates/engine/src/project/provenance.rs
+2bfcac0c394333439daed49e72ca4e28580bcdbc0b7b1ed601033f1058fabd60  crates/platform/src/mac_files.rs
+58eb66cca80704588f9b6f0701ccdea3683be938a89f8c97a25127c1edf966ee  crates/platform/examples/review_probe.rs
+c223aa28820fccc5978bcf1880dfe53def32922e11c9d51d7da54ba610ccb28b  src/entry.tsx
+61082183693ebea5dfb2b5ba86bf0edef4178bf6c2bd1195f8abd87134670df4  src/workspace-model.ts
+292ddc3f6a780a9ba14252821741e1888bfb3ec3c09c4ab485241ea8e376f98b  src/simple/api.ts
+8e6a140eb7afb4f2224567da389b9e89fde48877ff0f06dcecba97c4d781b535  src/simple/review.ts
+bbd547710418e6097667f40920fcc72bba4e2d3898f1a37fc71393e22d5872a5  src/simple/app.tsx
+b1752940f6ca2d2359831964b765848a78028de3635f47aa470597f38db0fc45  vite.config.mjs
+582fcce01729dd3c17d62a284ee8d11f217f6d140e94d7b1d7c2301aab868129  acceptance/model.test.cjs
+a27322e630e673aec6b898c563a36d21b212aeb57d3075fff2fec1038ff670c0  acceptance/macos/project_cleanup.py
+511b1cdba6855b091a64bfb895bd11264f66a5d7a13703663267dc14c5ef5a8c  acceptance/macos/project_cleanup.js
+58cb0f57840f17ef72890fa584f50ceae9a23968688d9727f3356b30ce9147e6  acceptance/macos/simple_cleanup.js
+db4f09315c633092fa6a819e4228782e1fb6a703cf1e66a3bff9bcf516198ab2  acceptance/macos/automatic_fixture.py
+f337f8a4d49ef7df36e56ece6839981a885ee94cb40406191a6ec616b9fe822c  experiments/scan-review/automatic.py
+Probes SHA-256
+e0a92104b64d926a5840aa6234de1a2b1fa86d95de812c745ee1eb867f991802  before
+13e47cba3e0fb833628305138e763a8fb2e18e4086e0387b277eb37216edbaa0  crates/platform/target/release/examples/review_probe
+automatic.py / first high-load run after timeout; release ms
+real files 46 existing 12 new 10 must retain 24
+pair 1 expected 12 first/repeat ms [55389.4, 62693.8]
+pair 1 expected 22 first/repeat ms [11724.6, 7260.8]
+pair 2 expected 22 first/repeat ms [4817.6, 7765.1]
+pair 2 expected 12 first/repeat ms [27138.8, 24251.9]
+pair 3 expected 12 first/repeat ms [23439.7, 39671.4]
+pair 3 expected 22 first/repeat ms [27849.9, 15896.7]
+pair 4 expected 22 first/repeat ms [9001.3, 5056.4]
+pair 4 expected 12 first/repeat ms [17788.1, 13971.1]
+pair 5 expected 12 first/repeat ms [28520.8, 43289.5]
+pair 5 expected 22 first/repeat ms [8627.2, 4233.4]
+first/repeat min median max [[17788.1, 27138.8, 55389.4], [13971.1, 39671.4, 62693.8]]
+first/repeat min median max [[4817.6, 9001.3, 27849.9], [4233.4, 7260.8, 15896.7]]
+PASS active watch retained entire project
+PASS all four caches regenerated with same SHA-256
+automatic.py / second run after load subsided; release ms
+real files 46 existing 12 new 10 must retain 24
+pair 1 expected 12 first/repeat ms [3318.3, 4917.2]
+pair 1 expected 22 first/repeat ms [998.6, 903.3]
+pair 2 expected 22 first/repeat ms [926.6, 1051.1]
+pair 2 expected 12 first/repeat ms [4186.9, 3789.3]
+pair 3 expected 12 first/repeat ms [3493.1, 3547.2]
+pair 3 expected 22 first/repeat ms [829.8, 853.5]
+pair 4 expected 22 first/repeat ms [794.9, 753.6]
+pair 4 expected 12 first/repeat ms [3399.6, 3729.9]
+pair 5 expected 12 first/repeat ms [6780.6, 3834.5]
+pair 5 expected 22 first/repeat ms [855.8, 837.4]
+first/repeat min median max [[3318.3, 3493.1, 6780.6], [3547.2, 3789.3, 4917.2]]
+first/repeat min median max [[794.9, 855.8, 998.6], [753.6, 853.5, 1051.1]]
+PASS active watch retained entire project
+PASS all four caches regenerated with same SHA-256
+Regression matrices
+issuance 24 rejected 5 setup_seconds 6.72
+after 0 selected ['module', 'solo', 'team'] first_repeat_us 787268 723946
+after 1 selected ['module', 'solo', 'team'] first_repeat_us 782049 1004005
+after 2 selected ['module', 'solo', 'team'] first_repeat_us 723078 811386
+after 3 selected ['module', 'solo', 'team'] first_repeat_us 846644 731618
+after 4 selected ['module', 'solo', 'team'] first_repeat_us 684275 750292
+batch 0 scan_us 1169662 expected 20 selected 20 misses [] wrong []
+batch 0 scan_us 1543698 expected 20 selected 20 misses [] wrong []
+batch 1 scan_us 1074614 expected 20 selected 20 misses [] wrong []
+batch 1 scan_us 1152300 expected 20 selected 20 misses [] wrong []
+Native independent retest of both new cases after initial timeout
+stage-scan-ms-2097
+stage-preview-ms-2689
+stage-execute-ms-2759
+stage-executed
+PASS daily elapsed 9.59 controls 50
+stage-scan-ms-1774
+stage-preview-ms-2534
+stage-tamper
+PASS daily-changed elapsed 6.66 controls 50
+npm run verify:macos
+ℹ pass 21
+ℹ fail 0
+test history_actions::tests::latest_desktop_history_options_readonly ... ignored, read-only options probe of an explicitly supplied desktop scan database
+test history_actions::tests::native_isolated_history_actions ... ignored, macOS native Codex 0.169.0, two fresh sessions, loopback model
+test result: ok. 67 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 5.11s
+test macos_native_trash_roundtrip ... ignored, Requires Finder's real current-user Trash and a writable isolated volume
+test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test native_folder_round_trip ... ignored, requires macOS Foundation Trash access, only touches generated folders
+test native_receipts_follow_the_trash ... ignored, requires macOS Foundation Trash access, only touches generated folders
+test result: ok. 2 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 3.18s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.71s
+test native_release_round_trip ... ignored, requires macOS Foundation Trash access, only touches an isolated generated DMG
+test result: ok. 16 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 12.82s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+Observer timeout multiplier 1
+stage-scan-ms-1765
+stage-preview-ms-844
+stage-execute-ms-852
+PASS auto elapsed 4.88 controls 27
+stage-scan-ms-1586
+stage-preview-ms-1071
+stage-preview-ms-685
+stage-execute-ms-695
+PASS exclude elapsed 5.21 controls 14
+stage-scan-ms-1590
+stage-preview-ms-992
+stage-execute-ms-994
+PASS partial elapsed 4.55 controls 14
+stage-scan-ms-2274
+stage-preview-ms-840
+stage-preview-ms-760
+PASS preferences elapsed 8.98 controls 35
+PASS resume elapsed 1.08 controls 35
+stage-scan-ms-1605
+stage-preview-ms-553
+PASS build elapsed 3.43 controls 20
+PASS build-resume elapsed 1.25 controls 20
+stage-scan-ms-1982
+stage-preview-ms-619
+PASS build-changed elapsed 3.97 controls 20
+stage-scan-ms-1704
+stage-preview-ms-2619
+stage-execute-ms-2446
+PASS daily elapsed 7.51 controls 50
+stage-scan-ms-1649
+stage-preview-ms-2596
+stage-tamper
+PASS daily-changed elapsed 6.54 controls 50
+Observer timeout multiplier 1
+PASS recommend elapsed 3.98 controls 14
+PASS exclude elapsed 3.62 controls 14
+PASS mixed elapsed 5.61 controls 27
+PASS category elapsed 4.19 controls 27
+PASS changed elapsed 3.72 controls 14
+PASS cache-changed elapsed 5.02 controls 27
+PASS recheck elapsed 5.92 controls 27
+Observer timeout multiplier 1
+PASS move elapsed 2.13 controls 8
+PASS conflict elapsed 0.75 controls 8
+PASS restore elapsed 1.03 controls 8
+stage-scan-stop-ms-20
+stage-cancel-ms-23
+PASS cancel elapsed 2.34 controls 8
+closed main process samples 60 RSS KiB first/last 123536 116272 cpu% final 0.8
+PASS watch elapsed 60.83 controls 8
+PASS revoke elapsed 0.73 controls 8
+service early/late ms 70 30096
+PASS service elapsed 31.82 controls 8
+Vite assets (bytes)
+   32888 dist/assets/index-B1hcpRTq.css
+   17845 dist/assets/index-BHLhX5kv.js
+   30390 dist/assets/main-DevK9fjQ.js
+    7499 dist/assets/popover-H4ENLJKQ.js
+  150451 dist/assets/sound-C4Al1VYb.js
+  239073 total
+macOS ad hoc; Windows x64 cross-build only
+c70652a5c6ab79322d85788f789e6ab68661ed6ab6fcee979ce479bb235d6d89  artifacts/automatic/Custodian.app/Contents/MacOS/custodian
+5e05878573a73481a0a7758ad8daf79693eccc7d925a60494390c6648918b15b  artifacts/automatic/Custodian-automatic-windows-x64.zip
+8cd097701ef19c11564775a685e9e8d5c875341a8f5f064b06420e134812afa4  custodian.exe
+86545b66cdb0603bc26b626fb9ad610cb6e71f28d468f5ea66df23b03dda96d5  WebView2Loader.dll
+4d4ea33fd984ac5fdaa98415bb72ef60cdb77a1a7ae974037e6b696a6c0d4836  libunwind.dll
+Untouched timestamps: --fresh
+real files 46 existing 12 new 10 must retain 24
+pair 1 expected 22 first/repeat ms [1031.3, 1223.1]
+first/repeat min median max [[1031.3, 1031.3, 1031.3], [1223.1, 1223.1, 1223.1]]
+PASS active watch retained entire project
+PASS all four caches regenerated with same SHA-256
+Packaged launch preflight
+closed test required; existing instance left untouched

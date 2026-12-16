@@ -70,43 +70,21 @@ test('PID counts once per sample and direct handle evidence wins over cwd', () =
   assert.equal(observedMemory(s, ['Codex']), 1024)
 })
 
-// Render the production components without a WebView. Native effects do not run in SSR.
-const { createElement } = require('react')
-const { renderToStaticMarkup } = require('react-dom/server')
-const ui = { exports: {} }
-const bundle = buildSync({
-  stdin: {
-    resolveDir: process.cwd(),
-    contents: `
-    export {CleanupSuggestions,matchesSelection,chosen,toggleRows,emptyExclusions} from './src/recommendations'
-    export {Overview,Reports,Sessions,Welcome} from './src/workspace-pages'
-    export {Scanning} from './src/care'
-    export {ProjectCleanup,refreshed} from './src/project-cleanup'
-    export {SessionDetail} from './src/session-detail'
-  `,
-    loader: 'tsx',
-  },
-  loader: { '.css': 'empty' },
-  platform: 'node',
-  format: 'cjs',
-  bundle: true,
-  packages: 'external',
-  write: false,
-  jsx: 'automatic',
+test('production bundles only the current workbench and its tray window', async () => {
+  const { build } = await import('vite')
+  const result = await build({ build: { write: false }, logLevel: 'silent' })
+  const chunks = result.output.filter((f) => f.type === 'chunk')
+  const modules = chunks.flatMap((chunk) => Object.keys(chunk.modules))
+    .map((path) => path.replaceAll('\\', '/'))
+  for (const entry of ['main', 'popover']) {
+    assert.ok(modules.some((path) => path.endsWith('/src/simple/' + entry + '.tsx')))
+  }
+  assert.deepEqual(modules.filter((path) =>
+    /\/src\/[^/]+\.(tsx|css)$/.test(path) && !path.endsWith('/src/entry.tsx')), [])
+  assert.ok(!modules.some((path) => path.includes('custodian-prototype.css')))
+  assert.ok(!chunks.some((chunk) => chunk.code.includes('#legacy')))
 })
-new Function(
-  'module',
-  'exports',
-  'require',
-  'window',
-  bundle.outputFiles[0].text,
-)(ui, ui.exports, require, {})
-function render(component, props) {
-  return renderToStaticMarkup(createElement(ui.exports[component], props))
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-}
+
 const first = {
   ...rows[0],
   path: '/lab/A.jsonl',
@@ -123,383 +101,101 @@ const snapshot = {
   fixture: null,
 }
 
-test('archiving a native session is a single zero delta despite the new path', () => {
-  const moved = {
-    ...first,
-    path: '/lab/archived_sessions/A.jsonl',
-    archived: true,
-  }
+test('archive moves preserve the native session identity and source total', () => {
+  const moved = { ...first, path: '/lab/archived_sessions/A.jsonl', archived: true }
   const next = { ...snapshot, rows: [moved] }
-  const report = render('Reports', { scans: [next, snapshot] })
-  assert.match(report, /会话贡献 · Codex A 0 B/)
-  assert.doesNotMatch(report, /-1 KiB/)
-  const list = render('Sessions', { scan: next })
-  assert.match(list, /已归档/)
+  assert.equal(m.exports.sessionIdentity(first), m.exports.sessionIdentity(moved))
+  assert.equal(m.exports.sourceBytes(next, 'Codex'), m.exports.sourceBytes(snapshot, 'Codex'))
 })
+
 test('incomplete coverage never implies that files have been removed', () => {
-  const partial = {
-    ...snapshot,
-    rows: [],
-    unverified: [
-      { source: 'Codex', path: first.path, reason: '记录损坏', bytes: 1024 },
-    ],
+  const empty = { ...snapshot, rows: [] }
+  assert.equal(m.exports.sourceBytes(empty, 'Codex'), 0)
+  for (const missing of [{ scope: [] }, { errors: [{ source: 'Codex' }] }, { unverified: [{ source: 'Codex' }] }]) {
+    assert.equal(m.exports.sourceBytes({ ...empty, ...missing }, 'Codex'), null)
   }
-  const overview = render('Overview', { scan: partial })
-  assert.match(overview, /部分可读/)
-  assert.match(overview, /0 \/ 1/)
-  assert.match(overview, /记录损坏/)
-  assert.match(overview, /1 项待核实/)
-  assert.match(render('Sessions', { scan: partial }), /记录损坏 .*A.jsonl/)
-  for (const scans of [
-    [partial, snapshot],
-    [snapshot, partial],
-  ]) {
-    const report = render('Reports', { scans })
-    assert.match(report, /扫描不完整，无法比较/)
-    assert.doesNotMatch(report, /1 KiB/)
-  }
-  const legacy = render('Reports', {
-    scans: [snapshot, { ...snapshot, version: 3 }],
+})
+
+test('project identity groups directory aliases and keeps same-name clones separate', () => {
+  const { projectIdentity } = m.exports
+  const alias = { ...first, projectPath: '/lab/.' }
+  const clone = { ...first, projectPath: '/copy/lab', projectKey: '1:3' }
+  assert.equal(projectIdentity(first), projectIdentity(alias))
+  assert.notEqual(projectIdentity(first), projectIdentity(clone))
+})
+
+// Exercise the current native API adapter with an isolated, in-memory bridge.
+function workbench(bridge = {}) {
+  const api = { exports: {} }
+  const { outputFiles } = buildSync({
+    entryPoints: ['src/simple/api.ts'], platform: 'node', external: ['../bridge'],
+    bundle: true, write: false, format: 'cjs',
   })
-  assert.match(legacy, /扫描口径已更改/)
-})
-test('historical details do not imply a live zero count', () => {
-  const row = workspaceRows({ ...snapshot, historical: true })[0]
-  const detail = render('SessionDetail', {
-    row,
-    resources: [],
-    platform: 'macos',
+  new Function('module', 'exports', 'require', outputFiles[0].text)(api, api.exports, (path) => {
+    assert.equal(path, '../bridge')
+    return { native: true, ...bridge }
   })
-  assert.match(detail, /后台服务 未知 · 待重扫/)
-  assert.doesNotMatch(detail, /0 个关联进程|本轮未匹配/)
+  return api.exports
+}
+
+test('an empty first run never preselects fixture data', () => {
+  const { scopeOf } = workbench()
+  const fixture = { name: '隔离样例', path: '/sample' }
+  assert.deepEqual(scopeOf(undefined), [])
+  assert.deepEqual(scopeOf({ sources: [fixture] }), [])
+  assert.deepEqual(scopeOf({ sources: [fixture, { name: 'Codex' }] }), ['Codex'])
 })
-test('project selector groups directory aliases and keeps same-name clones separate', () => {
-  const other = {
-    ...first,
-    sessionKey: 'Codex/1:1/B',
-    path: '/lab/B.jsonl',
-    projectPath: '/lab/.',
-  }
-  const clone = {
-    ...first,
-    sessionKey: 'Codex/1:1/C',
-    path: '/lab/C.jsonl',
-    projectPath: '/copy/lab',
-    projectKey: '1:3',
-  }
-  const scan = { ...snapshot, rows: [first, other, clone] }
-  const projects = render('ProjectCleanup', { scan, initialRoot: '/lab' })
-  assert.match(projects, /有 2 条记录关联此目录/)
-  assert.doesNotMatch(projects, /\/lab\/\./)
-  assert.match(projects, /\/copy\/lab/)
-  assert.doesNotMatch(
-    render('ProjectCleanup', { scan, initialRoot: '/unknown/lab' }),
-    /条记录关联此目录/,
-  )
-})
-test('an unverified control makes no running claim', () => {
-  const detail = render('SessionDetail', {
-    row: {
-      source: '隔离样例',
-      fixtureSource: 'B',
-      name: 'B',
-      path: '/lab/B',
-      at: null,
-      bytes: 0,
+
+test('the default scan requests recommendations and isolates progress and cancellation by scan ID', async () => {
+  const calls = []
+  const events = []
+  let off = false
+  const { api } = workbench({
+    onScanProgress: async (progress) => {
+      progress({ scanId: 'previous', stage: 'projects' })
+      progress({ scanId: 'active', stage: 'sessions' })
+      return () => { off = true }
     },
-    resources: [
-      {
-        id: 'control',
-        source: 'B',
-        kind: 'service',
-        path: '/lab/B',
-        name: '对照服务',
-        present: false,
-        selectable: false,
-        evidence: { verified: false },
-      },
-    ],
-    platform: 'macos',
+    command: async (request) => { calls.push(request) },
   })
-  assert.match(detail, /原进程未核实/)
-  assert.doesNotMatch(detail, /保留运行/)
-})
-
-test('real cleanup results do not contradict fixture metrics or offer a stale plan', () => {
-  const data = {
-    id: 'inv',
-    bytes: 1048576,
-    projects: 1,
-    protected: 2,
-    warnings: ['范围受限'],
-    items: [
-      {
-        id: 'a',
-        root: '/lab',
-        path: 'release/old.dmg',
-        bytes: 1048576,
-        selectable: true,
-      },
-    ],
-  }
-  const view =
-    render('CleanupSuggestions', { data }) +
-    ' ' +
-    render('Overview', { scan: snapshot, snapshot: null })
-  assert.match(view, /可以清理 1 MiB .*选中 1 项/)
-  assert.match(view, /仅覆盖部分项目/)
-  assert.match(view, /会话扫描覆盖/)
-  assert.doesNotMatch(
-    view,
-    /已核实磁盘候选 0 B|暂无已核实的独占候选文件|隔离样例缓存/,
-  )
-  for (const props of [
-    {},
-    { data: { ...data, items: [], bytes: 0 } },
-    { issue: '已取消' },
-  ]) {
-    assert.doesNotMatch(
-      render('CleanupSuggestions', props),
-      /查看并清理|移入废纸篓/,
-    )
-  }
-  const ws = { scans: [], sources: [{ name: '隔离样例', path: '/sample' }] }
-  assert.doesNotMatch(
-    render('Welcome', { ws, platform: 'macOS' }),
-    /扫描后先看建议/,
-  )
-})
-
-test('scan progress reports real stages and always offers a stop', () => {
-  const view = (progress, more) =>
-    render('Scanning', { progress, recommendations: true, ...more })
-  assert.match(view(), /正在读取 Agent 会话.*停止/)
-  const projects = view({
-    stage: 'projects',
-    sessions: 24,
-    project: 'demo',
-    checked: 3,
-    bytes: 1048576,
-  })
-  assert.match(projects, /1 MiB 已发现/)
-  assert.match(projects, /demo/)
-  assert.match(projects, /24 条/)
-  assert.match(projects, /已检查 3 个项目/)
-  assert.match(view(undefined, { stopping: true }), /正在停止/)
-  // A scan without recommendations must not promise a project check.
-  assert.doesNotMatch(view(undefined, { recommendations: false }), /安装包/)
-})
-
-test('first run on macOS without an agent never preselects the fixture', () => {
-  const ws = { scans: [], sources: [{ name: '隔离样例', path: '/sample' }] }
-  const text = render('Welcome', { ws, platform: 'macOS' })
-  assert.match(text, /没有发现 Codex 或 Claude Code/)
-  assert.doesNotMatch(text, /将检查 隔离样例/)
-})
-
-test('confirmation requires exact distinct IDs, roots, paths and allocated bytes', () => {
-  const a = {
-    id: 'a',
-    root: '/one/demo',
-    path: 'release/a.dmg',
-    bytes: 512,
-    selectable: true,
-  }
-  const b = { ...a, id: 'b', root: '/two/demo' }
-  const plan = { id: 'plan', bytes: 1024, items: [b, a] }
-  const check = ui.exports.matchesSelection
-  assert.ok(check(plan, [a, b]))
-  for (const invalid of [
-    { id: '' },
-    { bytes: 512 },
-    { items: [a, a] },
-    { items: [a] },
-    { items: [a, { ...b, root: a.root }] },
-    { items: [a, { ...b, path: 'other' }] },
-    { items: [a, { ...b, selectable: false }] },
-  ]) {
-    assert.equal(check({ ...plan, ...invalid }, [a, b]), false)
-  }
-  assert.equal(check(plan, [b]), false)
-  assert.equal(check(plan, [a, a]), false)
-})
-
-test('mixed recommendations separate programs and retained files from move targets', () => {
-  const data = {
-    id: 'current',
-    projects: 2,
-    bytes: 3072,
-    protected: 1,
-    warnings: [],
-    items: [
-      {
-        id: 'cache',
-        kind: '编译缓存',
-        root: '/a/app',
-        path: 'tsconfig.tsbuildinfo',
-        bytes: 1024,
-        selectable: true,
-      },
-      {
-        id: 'release',
-        kind: '旧版发布包',
-        root: '/b/app',
-        path: 'release/app-1.0.0.dmg',
-        bytes: 2048,
-        selectable: true,
-      },
-    ],
-    retained: [
-      {
-        root: '/a/app',
-        path: 'release/app-2.0.0.dmg',
-        kind: '安装包',
-        reason: '保留当前版本',
-      },
-    ],
-    observed: [
-      {
-        root: '/a/app',
-        kind: '监听服务',
-        name: 'tool',
-        pid: 30,
-        ports: [5001],
-        reason: '保留',
-      },
-      {
-        root: '/a/app',
-        kind: '项目副本',
-        location: '/other/app',
-        reason: '只核对登记',
-      },
-    ],
-  }
-  const text = render('CleanupSuggestions', { data })
-  for (const expected of [
-    '可以清理 3 KiB',
-    '选中 2 项',
-    '编译缓存 1 KiB',
-    '旧安装包 2 KiB',
-    '已保留 3 项',
-    '端口 5001',
-    '/other/app',
-    '保留当前版本',
+  await api.scan(['Codex'], 'active', (event) => events.push(event))
+  assert.equal(off, true)
+  await api.stop('active')
+  assert.deepEqual(events, [{ scanId: 'active', stage: 'sessions' }])
+  assert.deepEqual(calls, [
+    { action: 'scan_workspace', scope: ['Codex'], scanId: 'active', recommendations: true },
+    { action: 'cancel_inventory', scanId: 'active' },
   ])
-    assert.ok(text.includes(expected), expected)
-  assert.doesNotMatch(text, /停止服务|已释放|已完成任务/)
-  assert.equal(
-    ui.exports.matchesSelection(
-      {
-        ...data,
-        items: [{ ...data.items[0], kind: '旧版发布包' }, data.items[1]],
-      },
-      data.items,
-    ),
-    false,
-  )
 })
 
-test('macOS has a folder path independent of an installed agent or typed path', () => {
-  const ws = { scans: [], sources: [{ name: '隔离样例', path: '/test' }] }
-  const text = render('Welcome', { ws, platform: 'macOS', busy: false })
-  assert.match(text, /自己选一个项目文件夹/)
-  assert.doesNotMatch(text, /自动查找旧安装包/)
-  const live = render('Welcome', {
-    ws: { ...ws, sources: [{ name: 'Codex', path: '/example' }] },
-    platform: 'macOS',
-    busy: false,
+test('a failed native scan still detaches the progress listener', async () => {
+  let off = false
+  const { api } = workbench({
+    onScanProgress: async () => () => { off = true },
+    command: async () => { throw new Error('interrupted') },
   })
-  assert.match(live, /自动查找旧安装包/)
-  assert.match(live, /不保存源码/)
-  assert.match(
-    render('ProjectCleanup', { chooseFolder: () => null }),
-    /选择文件夹/,
-  )
+  await assert.rejects(api.scan(['Codex'], 'active', () => {}), /interrupted/)
+  assert.equal(off, true)
 })
 
-test('remember skips, never approvals, across refreshed IDs and same-name projects', () => {
-  const { chosen, toggleRows, emptyExclusions } = ui.exports
-  const a = {
-    kind: '旧版发布包',
-    path: 'old.dmg',
-    id: '1',
-    root: '/one/demo',
-    selectable: true,
-  }
-  const b = { ...a, id: '2', root: '/two/demo' }
-  const cache = { ...b, id: '3', kind: '编译缓存', path: 'cache' }
-  const items = [a, b, cache]
-  let skip = toggleRows(items, emptyExclusions(), [a], false, false)
-  assert.deepEqual(chosen(items, skip), [b, cache])
-  skip = toggleRows(items, skip, [a, b], false, true)
-  assert.deepEqual(
-    chosen(
-      items.map((r) => ({ ...r, id: r.id + 'new' })),
-      skip,
-    ),
-    [{ ...cache, id: '3new' }],
-  )
-  skip = toggleRows(items, skip, [b], true, false)
-  assert.deepEqual(chosen(items, skip), [b, cache])
-  skip = toggleRows(items, skip, [a, b], true, true)
-  assert.deepEqual(
-    chosen([...items, { ...cache, selectable: false }], skip),
-    items,
-  )
-})
-
-test('optional folders need an explicit pick that a rescan forgets', () => {
-  const { chosen, toggleRows, emptyExclusions } = ui.exports
-  const tree = {
-    id: 'w1',
-    root: '/lab/.claude/worktrees',
-    path: 'fix',
-    project: '/lab/app',
-    branch: 'claude/fix',
-    kind: '闲置工作树',
-    reason: '30 天前用过，没有改动，提交都已推送。分支会保留。',
-    bytes: 2048,
-    selectable: true,
-    suggested: false,
-  }
-  const build = {
-    ...tree,
-    id: 'b1',
-    root: '/lab/app',
-    path: '.next',
-    kind: '构建产物',
-    bytes: 1024,
-    suggested: true,
-  }
-  const items = [tree, build]
-  assert.deepEqual(chosen(items, emptyExclusions()), [build])
-  const picked = toggleRows(items, emptyExclusions(), [tree], true, true)
-  assert.deepEqual(chosen(items, picked), items)
-  const rescanned = items.map((r) => ({ ...r, id: r.id + 'new' }))
-  assert.deepEqual(chosen(rescanned, picked), [rescanned[1]])
-  const data = { id: 'i', projects: 1, protected: 0, warnings: [], bytes: 0 }
-  const view = (items) =>
-    render('CleanupSuggestions', {
-      data: { ...data, items },
-      refresh() {},
-      invalidate() {},
-      manual() {},
-    })
-  assert.match(view(items), /可以清理 1 KiB.*另有 2 KiB 可自行选择/)
-  assert.match(view([tree]), /找到 2 KiB，由你决定是否清理/)
-  assert.match(view([tree]), /未选择 1 项/)
-  assert.doesNotMatch(view([tree]), /已全部跳过/)
-})
-
-test('receipts on screen follow the Trash without adding other batches', () => {
-  const { refreshed } = ui.exports
-  const row = { id: 'a', status: '已移入废纸篓', canRestore: true }
-  const gone = { ...row, status: '已不在废纸篓', canRestore: false }
-  const kept = { ...row, id: 'b' }
-  assert.deepEqual(
-    refreshed([row, kept], [gone, { ...row, id: 'other' }]),
-    [gone, kept],
-  )
+test('preview, cancellation, execution and restore use opaque backend IDs', async () => {
+  const calls = []
+  const { api } = workbench({
+    command: async (request) => {
+      calls.push(request)
+      return { receipts: [] }
+    },
+  })
+  await api.preview('inventory', ['row'])
+  await api.cancelPreview('old-preview')
+  await api.execute('confirmed-preview', caches(1))
+  await api.restore('receipt')
+  assert.deepEqual(calls, [
+    { action: 'preview_project', inventoryId: 'inventory', ids: ['row'] },
+    { action: 'cancel_project_preview', previewId: 'old-preview' },
+    { action: 'execute_project', previewId: 'confirmed-preview' },
+    { action: 'restore_project', receiptId: 'receipt' },
+  ])
 })
 
 test('port observations require same scope, project, complete samples and exact process identity', () => {
@@ -539,20 +235,166 @@ test('port observations require same scope, project, complete samples and exact 
     assert.match(value, /缺少可对比/)
 })
 
+const review = { exports: {} }
+new Function('module', 'exports', buildSync({
+  entryPoints: ['src/simple/review.ts'], platform: 'node',
+  bundle: true, write: false, format: 'cjs',
+}).outputFiles[0].text)(review, review.exports)
+const caches = epoch => ['A', 'B', 'C'].map(name => ({
+  id: name + epoch, fingerprint: 'identity-' + name, root: '/' + name + '/Example',
+  path: 'tsconfig.tsbuildinfo', kind: '编译缓存', selectable: true, suggested: true, bytes: 10,
+}))
+const inventory = items => ({ id:'inventory', items, bytes:items.reduce((n,i) => n+i.bytes,0) })
+
 test('a busy file stays excluded when its sibling is reselected during a later scan', () => {
-  const { chosen, toggleRows, emptyExclusions } = ui.exports
-  const a = {
-    id: 'a',
-    root: '/a/demo',
-    kind: '旧版发布包',
-    path: 'x.dmg',
-    selectable: true,
+  const p = new review.exports.Preferences()
+  const scope = ['Codex']
+  p.adopt(scope, inventory(caches(1)))
+  p.remember(new Set())
+  const [a, busy, c] = caches(2)
+  const plan = { ...inventory([a, c]), retained: [busy] }
+  assert.deepEqual([...p.adopt(scope, plan)], [])
+  p.remember(new Set([a.id]))
+  assert.deepEqual([...p.adopt(scope, inventory(caches(3)))], ['A3'])
+})
+
+test('optional folders need an explicit pick that a rescan forgets', () => {
+  const p = new review.exports.Preferences()
+  const folder = { ...caches(1)[0], kind: '闲置工作树', path: '.codex/worktrees/topic', suggested: false }
+  assert.deepEqual([...p.adopt(['Codex'], inventory([folder]))], [])
+  p.remember(new Set([folder.id]))
+  assert.deepEqual([...p.adopt(['Codex'], inventory([{ ...folder, id: 'new' }]))], [])
+})
+
+test('default review remembers only continuously eligible cache identities in a completed scope', () => {
+  const p = new review.exports.Preferences()
+  const scope = ['Claude Code','Codex']
+  const dm = { ...caches(1)[0], kind:'旧版发布包', path:'release/out.dmg', suggested:false, id:'old' }
+  assert.deepEqual([...p.adopt(scope,inventory([...caches(1),dm]))], ['A1','B1','C1'])
+  p.remember(new Set(['A1','C1','old']))
+  p.remember(new Set(['old']))
+  assert.deepEqual([...p.adopt(scope,inventory([caches(2)[0],caches(2)[2],dm]))], [])
+  p.remember(new Set(['A2']))
+  assert.throws(() => p.adopt(['Codex'],inventory([caches(2)[0],caches(2)[0]])))
+  assert.deepEqual([...p.adopt([...scope].reverse(),inventory(caches(3)))],['A3'])
+  const changed = caches(4)
+  changed[0].fingerprint = 'replacement'
+  assert.deepEqual([...p.adopt(scope,inventory(changed))],[])
+})
+
+test('unsafe or ambiguous evidence cannot enter a default review', () => {
+  const { validateInventory } = review.exports
+  const a = caches(1)[0]
+  for (const change of [{kind:'未知'}, {kind:'构建产物'}, {kind:'旧版发布包'}, {suggested:undefined},
+    {selectable:false}, {fingerprint:''}, {bytes:-1}, {bytes:NaN}]) {
+    assert.throws(() => validateInventory(inventory([{...a,...change}])))
   }
-  const b = { ...a, id: 'b', root: '/b/demo' }
-  const c = { ...a, id: 'c', root: '/c/demo' }
-  let skip = toggleRows([a, b, c], emptyExclusions(), [b], false, false)
-  skip = toggleRows([a, b, c], skip, [a, b, c], false, true)
-  skip = toggleRows([a, c], skip, [a], true, false)
-  const refreshed = [a, b, c].map((r) => ({ ...r, id: r.id + '2' }))
-  assert.deepEqual(chosen(refreshed, skip), [refreshed[0]])
+  assert.throws(() => validateInventory({...inventory([a]),retained:[{root:a.root,path:a.path}]}))
+  assert.throws(() => validateInventory({...inventory([a]),observed:[{root:a.root,path:a.path}]}))
+  assert.throws(() => validateInventory(inventory([a,{...a,id:'other'}])))
+  assert.throws(() => validateInventory({...inventory([a]),bytes:1}))
+})
+
+test('default confirmation requires a bijection even when totals and names match', () => {
+  const {exactPreview} = review.exports
+  const rows = caches(1)
+  for (const change of [{ id: '' }, { bytes: 0 }, { items: rows.slice(1) }]) {
+    assert.equal(exactPreview({ ...inventory(rows), ...change }, rows), false)
+  }
+  assert.equal(exactPreview(inventory(rows), [rows[0], rows[0], rows[2]]), false)
+  assert.equal(exactPreview(inventory([...rows].reverse()),rows), true)
+  assert.equal(exactPreview(inventory([rows[0],rows[0],rows[2]]),rows),false)
+  for (const change of [{id:'stale'}, {project:'/wrong'}, {reason:'different'}, {root:'/other'}, {bytes:11}, {fingerprint:'new'}, {path:'y'}]) {
+    assert.equal(exactPreview(inventory([{...rows[0],...change}, ...rows.slice(1)]),rows),false)
+  }
+})
+
+test('default action results preserve skips, missing rows and non-successful restores', async () => {
+  const {reconcile,restoreOne,fullPath} = review.exports
+  const items = caches(1)
+  const moved = { id:'move', canRestore:true, path:fullPath(items[0]), status:'已移入废纸篓', bytes:10 }
+  const skip = { ...moved, id:'skip', canRestore:false, path:fullPath(items[1]), status:'已跳过' }
+  assert.deepEqual(reconcile(items,[skip,moved]).map(r => r.status),['已移入废纸篓','已跳过','待核实'])
+  assert.ok(reconcile(items,[moved,moved]).every(r => !r.canRestore))
+  await assert.rejects(restoreOne(moved,async () => ({ ...moved, id:'other' })))
+  await assert.rejects(restoreOne(moved,async () => ({...moved,status:'已恢复',canRestore:undefined})))
+  const incomplete = { ...moved, canRestore:false, status:'内容不完整' }
+  assert.equal(await restoreOne(moved,async () => incomplete),incomplete)
+  assert.equal(await restoreOne(skip,async () => assert.fail('must not retry')),skip)
+  assert.equal(fullPath({root:'C:\\Projects\\Example',path:'x.tsbuildinfo'}),'C:\\Projects\\Example\\x.tsbuildinfo')
+})
+
+test('only a complete, non-overlapping Cargo record can enter default selection', () => {
+  const { validateInventory, exactPreview } = review.exports
+  const item = {...caches(1)[0],kind:'构建产物',path:'target',project:'/A/Example',provenance:'cargo-check-frozen-twice-v1'}
+  validateInventory(inventory([item]))
+  for (const change of [{provenance:undefined},{provenance:'unknown'},{kind:'编译缓存',provenance:undefined},
+    {path:'other/target'},{project:'/other'},{suggested:false}]) {
+    const altered = inventory([{...item,...change}])
+    assert.throws(() => validateInventory(altered))
+    assert.equal(exactPreview(altered,[item]),false)
+  }
+  const child = {...caches(2)[0],path:'target/note.tsbuildinfo'}
+  assert.throws(() => validateInventory({...inventory([item]),retained:[child]}))
+  assert.throws(() => validateInventory(inventory([item,child])))
+})
+
+test('automatic caches require matching path, kind and evidence for the entire preview', () => {
+  const { validateInventory, exactPreview } = review.exports
+  const rust = 'target/release/deps/libkit-0123456789abcdef.rmeta'
+  const node = 'node_modules/.package-lock.json'
+  for (const [path,provenance] of [[rust,'cargo-rlib-v1'],[node,'npm-lock-v3'],
+    ['dist/tsconfig.lib.tsbuildinfo'],['node_modules/.cache/tsconfig.client.tsbuildinfo']]) {
+    const item = {...caches(1)[0],path,provenance}
+    validateInventory(inventory([item]))
+    for (const change of [{path:'../'+path},{path:'target'},{path:'node_modules'},{path:'package-lock.json'},
+      {provenance:'unverified'},{path: path === rust ? node : rust,provenance:undefined},{suggested:false}]) {
+      const invalid = inventory([{...item,...change}])
+      assert.throws(() => validateInventory(invalid))
+      assert.equal(exactPreview(invalid,[item]),false)
+    }
+  }
+})
+
+test('only project-local sha512 content paths with a tarball proof enter the workbench', () => {
+  const { validateInventory, exactPreview } = review.exports
+  const item = { ...caches(1)[0], path: '.npm/_cacache/content-v2/sha512/01/ab/'+'c'.repeat(124),
+    provenance: 'npm-local-tarball-v1', bytes: 9*1024*1024 }
+  validateInventory(inventory([item]))
+  validateInventory(inventory([{...item, path:item.path.replace('.npm/', '.npm-cache/')}]))
+  for (const patch of [{provenance:'npm-lock-v3'}, {provenance:undefined}, {path:item.path+'/note'},
+    {path:'../'+item.path}, {path:item.path.slice(0,-1)}, {path:item.path+':stream'},
+    {path:item.path.replace('/ab/', '/../')}, {path:'package.tgz'}, {suggested:false}]) {
+    const changed = inventory([{...item,...patch}])
+    assert.throws(() => validateInventory(changed))
+    assert.equal(exactPreview(changed,[item]),false)
+  }
+})
+
+test('registry copy proof permits only a canonical project content path and exact preview', () => {
+  const { validateInventory, exactPreview } = review.exports
+  const item = {...caches(1)[0], path: '.npm-cache/_cacache/content-v2/sha512/af/00/'+'e'.repeat(124),
+    provenance:'npm-registry-copy-v1',bytes:4194304}
+  validateInventory(inventory([item]))
+  for (const path of ['../'+item.path, 'C:/'+item.path, item.path+':data', item.path.replace('content-v2','index-v5')]) {
+    assert.throws(() => validateInventory(inventory([{...item,path}])))
+  }
+  assert.equal(exactPreview(inventory([{...item,provenance:'npm-local-tarball-v1'}]),[item]),false)
+})
+
+test('store copies and incremental objects require their own evidence and exact local path', () => {
+  const { validateInventory, exactPreview } = review.exports
+  const hash = 'a'.repeat(25)
+  for (const [path, provenance] of [
+    ['.yarn/cache/kit-npm-1.0.0-0123456789-aaaaaaaaaa.zip', 'yarn-archive-v1'],
+    ['.pnpm-store/v10/files/12/'+'e'.repeat(126), 'pnpm-store-file-v1'],
+    ['target/debug/incremental/kit-0123456789abc/s-0123456789-abcdefg-'+hash+'/'+hash+'.o','cargo-incremental-object-v1']
+  ]) {
+    const item = {...caches(1)[0], path, provenance, bytes:1048576}
+    validateInventory(inventory([item]))
+    for (const invalid of ['../'+path, 'C:/'+path, path+':data', path.slice(1), path.replaceAll('/', '\\')]) {
+      assert.throws(() => validateInventory(inventory([{...item,path:invalid}])))
+    }
+    assert.equal(exactPreview(inventory([{...item,provenance:'npm-registry-copy-v1'}]),[item]),false)
+  }
 })

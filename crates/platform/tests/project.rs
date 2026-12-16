@@ -620,6 +620,26 @@ fn cache_selection(e: &mut Engine, f: &Fixture) -> (String, Vec<String>) {
 }
 
 #[test]
+fn preview_cancellation_and_resource_fork_protection() {
+    let f = Fixture::new();
+    let mut e = Engine::open(&f.base.join("db"), Arc::new(DenyMoves)).unwrap();
+    let file = install_cache(&f, false);
+    let (id, ids) = cache_selection(&mut e, &f);
+    let plan = e.preview_project(id.clone(), ids.clone()).unwrap();
+    let preview = plan["id"].as_str().unwrap();
+    e.cancel_project_preview(preview);
+    assert!(e.execute_project(preview.into()).is_err());
+    let fresh = e.preview_project(id, ids).unwrap();
+    e.cancel_project_preview(preview);
+    let fork = file.join("..namedfork/rsrc");
+    fs::write(&fork, b"only copy").unwrap();
+    let result = e.execute_project(fresh["id"].as_str().unwrap().into()).unwrap();
+    assert_eq!(result["receipts"][0]["status"], "已跳过");
+    assert!(cache_selection(&mut e, &f).1.is_empty());
+    assert_eq!(fs::read(fork).unwrap(), b"only copy");
+}
+
+#[test]
 fn caches_require_matching_configuration_structure_and_input() {
     let f = Fixture::new();
     let mut e = Engine::open(&f.base.join("db"), Arc::new(DenyMoves)).unwrap();

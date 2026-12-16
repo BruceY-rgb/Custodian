@@ -69,6 +69,7 @@ type Request =
   | { action: 'project_inventory'; root: string; scanId: string }
   | { action: 'cancel_inventory'; scanId: string }
   | { action: 'preview_project'; inventoryId: string; ids: string[] }
+  | { action: 'cancel_project_preview'; previewId: string }
   | { action: 'execute_project'; previewId: string }
   | { action: 'restore_project'; receiptId: string }
   | { action: 'project_receipts' }

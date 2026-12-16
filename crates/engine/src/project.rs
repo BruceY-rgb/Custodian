@@ -2,8 +2,12 @@
 use super::*;
 #[cfg(unix)]
 mod cache;
+#[cfg(target_os = "macos")]
+pub(crate) use cache::large::Memo;
 #[cfg(unix)]
 mod folder;
+#[cfg(target_os = "macos")]
+pub(crate) mod provenance;
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 struct Target {
@@ -44,6 +48,19 @@ struct ReleaseGuard {
     current_length: u64,
     current_changed: (i64, i64),
     current_links: u64,
+}
+
+// The data-fork digest does not cover a second, possibly irreplaceable stream.
+#[cfg(unix)]
+fn require_plain_data(path: &Path) -> PResult<()> {
+    #[cfg(target_os = "macos")]
+    match path.join("..namedfork/rsrc").metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        Ok(m) if m.len() == 0 => (),
+        _ => return Err("包含额外资源或无法核实资源分支，保留原文件".into()),
+    }
+    let _ = path;
+    Ok(())
 }
 
 impl Target {
@@ -142,7 +159,12 @@ mod inventory {
                 .components()
                 .any(|p| matches!(p, std::path::Component::ParentDir))
             || root.canonicalize().map_err(err)? != root
-            || std::env::home_dir().is_some_and(|h| h.starts_with(root))
+            || std::env::home_dir().is_some_and(|h| {
+                h.starts_with(root)
+                    || [".npm", ".yarn/berry", "Library/pnpm/store"]
+                        .iter()
+                        .any(|s| root.starts_with(h.join(s)))
+            })
             || root.ancestors().any(|p| {
                 matches!(
                     p.file_name().and_then(|x| x.to_str()),
@@ -170,9 +192,16 @@ mod inventory {
     }
 
     pub(super) fn ensure_closed(path: &Path) -> PResult<()> {
+        closed_group(&[path.to_owned()])
+    }
+
+    fn closed_group(paths: &[PathBuf]) -> PResult<()> {
+        if paths.is_empty() {
+            return Ok(());
+        }
         let result = Command::new("/usr/sbin/lsof")
             .args(["-n", "-P", "-F", "p", "--"])
-            .arg(path)
+            .args(paths)
             .output()
             .map_err(err)?;
         if result.status.code() != Some(1) || !result.stdout.is_empty() || !result.stderr.is_empty()
@@ -182,26 +211,60 @@ mod inventory {
         Ok(())
     }
 
-    pub(super) fn require_ignored(root: &Path, relative: &str) -> PResult<()> {
+    fn ignore_command(root: &Path) -> Command {
         let clt_git = Path::new("/Library/Developer/CommandLineTools/usr/bin/git");
-        let git = Command::new(if clt_git.is_file() {
+        let mut git = Command::new(if clt_git.is_file() {
             clt_git
         } else {
             Path::new("/usr/bin/git")
-        })
-        .env_clear()
-        // Never discover an ancestor when .git is missing or incomplete.
-        .env("GIT_DIR", root.join(".git"))
-        .env("GIT_WORK_TREE", root)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_ALLOW_PROTOCOL", "")
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
-        .arg(root)
-        .args(["check-ignore", "-q", "--", relative])
-        .output()
-        .map_err(err)?;
+        });
+        git.env_clear()
+            // Never discover an ancestor when .git is missing or incomplete.
+            .env("GIT_DIR", root.join(".git"))
+            .env("GIT_WORK_TREE", root)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_ALLOW_PROTOCOL", "")
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
+            .arg(root)
+            .arg("check-ignore");
+        git
+    }
+
+    // All allowed cache paths use a restricted ASCII grammar. Git returns
+    // one literal name per line. Never apply a batch exit status to a path.
+    fn ignored_caches(root: &Path, paths: &[PathBuf], remaining: usize) -> HashSet<String> {
+        let wanted: Vec<_> = paths
+            .iter()
+            .take(remaining)
+            .filter_map(|p| p.strip_prefix(root).ok()?.to_str())
+            .filter(|p| crate::automatic::cache_path(p))
+            .collect();
+        if wanted.is_empty() {
+            return HashSet::new();
+        }
+        let Ok(out) = ignore_command(root).arg("--").args(&wanted).output() else {
+            return HashSet::new();
+        };
+        if !out.status.success() || !out.stderr.is_empty() || !out.stdout.ends_with(b"\n") {
+            return HashSet::new();
+        }
+        let Ok(names) = std::str::from_utf8(&out.stdout) else {
+            return HashSet::new();
+        };
+        names
+            .lines()
+            .filter(|s| wanted.contains(s))
+            .map(String::from)
+            .collect()
+    }
+
+    pub(super) fn require_ignored(root: &Path, relative: &str) -> PResult<()> {
+        let git = ignore_command(root)
+            .args(["-q", "--", relative])
+            .output()
+            .map_err(err)?;
         if !git.status.success() || !git.stderr.is_empty() {
             return Err("只处理明确被 Git 忽略且未跟踪的文件".into());
         }
@@ -294,8 +357,8 @@ mod inventory {
             return Err("该平台尚未验证回收".into());
         }
         let dev = root_check(root)?;
-        if relative.ends_with(".tsbuildinfo") {
-            return cache::candidate(platform, root, relative, check);
+        if crate::automatic::cache_path(relative) {
+            return cache::candidate(platform, root, relative, check, None);
         }
         let parent = root.join("release");
         let path = root.join(relative);
@@ -354,6 +417,7 @@ mod inventory {
         if !target.is_file() || target.nlink() != 1 || target.len() == 0 {
             return Err("需要非空、独占的普通文件".into());
         }
+        require_plain_data(&path)?;
         disk_image(&path, &target)?;
         disk_image(&newest, &newest.symlink_metadata().map_err(err)?)
             .map_err(|_| "无法核实当前版本的磁盘映像，保留所有旧版本")?;
@@ -397,6 +461,8 @@ mod inventory {
         root: &Path,
         key: &str,
         local: &fs::Metadata,
+        catalog: &mut cache::shared::Scan,
+        usage: Option<&folder::Usage>,
         check: &dyn Fn() -> PResult<()>,
     ) -> PResult<(Vec<PathBuf>, bool)> {
         if root.starts_with("/Volumes")
@@ -423,37 +489,129 @@ mod inventory {
         local_dir(&git.join("refs"))?;
         let mut partial = false;
         let mut paths = vec![];
-        for (dir, ext) in [
-            (root.to_owned(), "tsbuildinfo"),
-            (root.join("release"), "dmg"),
-            (root.join(cache::TEMP), "tsbuildinfo"),
-        ] {
-            if dir == root.join(cache::TEMP) {
-                let modules = root.join("node_modules");
-                if absent(&modules) {
-                    continue;
+        use crate::automatic::{CARGO_DIRS, NPM, TS_DIRS};
+        let mut rust = Vec::new();
+        'directories: for sub in TS_DIRS
+            .into_iter()
+            .chain(["release", "node_modules"])
+            .chain(CARGO_DIRS)
+        {
+            let mut dir = root.to_owned();
+            for component in Path::new(sub) {
+                dir.push(component);
+                if absent(&dir) {
+                    continue 'directories;
                 }
-                if local_dir(&modules).is_err() || (!absent(&dir) && local_dir(&dir).is_err()) {
+                if local_dir(&dir).is_err() || !absent(&dir.join(".git")) {
+                    // A redirected release directory invalidates the project boundary.
+                    // Optional cache locations may be absent or redirected independently.
+                    if sub == "release" {
+                        return Err("发布目录无法核实".into());
+                    }
                     partial = true;
-                    continue;
+                    continue 'directories;
                 }
             }
-            if absent(&dir) {
+            if sub == "node_modules" {
+                let index = root.join(NPM);
+                if !absent(&index) {
+                    paths.push(index);
+                }
                 continue;
             }
-            local_dir(&dir)?;
-            for (index, entry) in fs::read_dir(&dir).map_err(err)?.enumerate() {
+            let Ok(entries) = fs::read_dir(&dir) else {
+                partial = true;
+                continue;
+            };
+            let cargo = CARGO_DIRS.contains(&sub);
+            let ext = if cargo {
+                "rmeta"
+            } else if sub == "release" {
+                "dmg"
+            } else {
+                "tsbuildinfo"
+            };
+            let mut found = Vec::new();
+            for (index, entry) in entries.enumerate() {
                 check()?;
                 if index >= 4096 {
-                    return Err("目录条目过多".into());
+                    partial = true;
+                    continue 'directories;
                 }
                 let path = entry.map_err(err)?.path();
                 if path.extension().is_some_and(|s| s == ext) {
-                    paths.push(path);
+                    if cargo
+                        && (absent(&path.with_extension("rlib"))
+                            || !path
+                                .symlink_metadata()
+                                .is_ok_and(|m| m.is_file() && m.nlink() == 1))
+                    {
+                        continue;
+                    }
+                    found.push(path);
                 }
+            }
+            if cargo {
+                rust.extend(found);
+            } else {
+                paths.extend(found);
             }
         }
         paths.sort();
+        // Apply the existing per-project cap after ranking by allocated
+        // size. A matching path alone never counts as reclaimable space.
+        let rank = |p: &PathBuf| {
+            (
+                std::cmp::Reverse(p.symlink_metadata().map_or(0, |m| m.blocks())),
+                p.clone(),
+            )
+        };
+        rust.retain(|p| {
+            p.symlink_metadata()
+                .is_ok_and(|m| m.len() <= cache::large::LIMIT)
+                && p.with_extension("rlib").symlink_metadata().is_ok_and(|m| {
+                    m.is_file() && m.nlink() == 1 && m.len() <= cache::large::LIB_LIMIT
+                })
+        });
+        rust.sort_by_cached_key(rank);
+        if rust.len() > 12 {
+            partial = true;
+            rust.truncate(12);
+        }
+        match usage
+            .ok_or_else(|| String::from("无法核实缓存占用"))
+            .and_then(|u| cache::large::discover(platform, root, local, check, catalog, u))
+        {
+            Ok(mut blobs) => {
+                blobs.sort_by_cached_key(rank);
+                if blobs.len() > 12 {
+                    partial = true;
+                    blobs.truncate(12);
+                }
+                rust.extend(blobs);
+            }
+            Err(_) => {
+                check()?;
+                partial = true;
+            }
+        }
+        for possible in [
+            cache::incremental::discover(root, local, check),
+            cache::stores::discover(platform, root, local, check, catalog),
+        ] {
+            check()?;
+            if let Ok(mut found) = possible {
+                found.sort_by_cached_key(rank);
+                found.dedup();
+                if found.len() > 12 {
+                    partial = true;
+                    found.truncate(12)
+                }
+                rust.extend(found);
+            }
+        }
+        rust.sort_by_cached_key(rank);
+        paths.extend(rust);
         Ok((paths, partial))
     }
 
@@ -461,13 +619,15 @@ mod inventory {
     // removable file. Each artifact must pass its own checks.
     #[cfg(target_os = "macos")]
     pub(super) fn recommendations(
+        memo: &mut Memo,
         platform: &dyn Platform,
-        local: &fs::Metadata,
+        data: &Path,
         scan: &Value,
         selection: &mut ProjectSelection,
         check: &dyn Fn() -> PResult<()>,
         progress: Progress,
     ) -> PResult<Value> {
+        let local = data.metadata().map_err(err)?;
         let mut roots = HashSet::new();
         let mut files = HashSet::new();
         let mut inspected_roots = vec![];
@@ -477,6 +637,10 @@ mod inventory {
         let mut inspected = 0;
         let (mut skipped, mut limited, mut index_only) = (false, false, false);
         let mut usage_unknown = false;
+        let mut catalog = cache::shared::Scan::default();
+        catalog.memo = std::mem::take(memo);
+        catalog.memo.hashed = 0;
+        catalog.memo.reused = 0;
         let mut budget = 2u64 * 1024 * 1024 * 1024;
         let mut bytes = 0;
         // One sample for the scan. Every move samples again.
@@ -537,21 +701,44 @@ mod inventory {
                 }
             }
             let report = |checked: usize, files: usize, bytes: u64| {
-                progress(json!({"stage":"projects","project":root.file_name().and_then(|s| s.to_str()),
-                    "checked":checked,"files":files,"bytes":bytes}))
+                progress(
+                    json!({"stage":"projects","project":root.file_name().and_then(|s| s.to_str()),
+                    "checked":checked,"files":files,"bytes":bytes}),
+                )
             };
             report(inspected_roots.len(), selection.candidates.len(), bytes);
-            let Ok((paths, partial)) = artifacts(platform, root, key, local, check) else {
+            let charged = catalog.read;
+            catalog.ceiling = catalog.read.saturating_add(budget).min(512 * 1024 * 1024);
+            let Ok((paths, partial)) = artifacts(
+                platform,
+                root,
+                key,
+                &local,
+                &mut catalog,
+                usage.as_ref().ok(),
+                check,
+            ) else {
                 check()?;
                 skipped = true;
                 continue;
             };
+            budget = budget.saturating_sub(catalog.read - charged);
+            catalog.ignored = ignored_caches(root, &paths, 64 - inspected);
             skipped |= partial;
             inspected_roots.push(root);
+            for (dir, label) in [
+                ("node_modules/.vite/deps", "Vite"),
+                ("node_modules/.cache/webpack", "Webpack"),
+            ] {
+                if cache::large::confined(root, &format!("{dir}/entry"), &local).is_ok() {
+                    retained.push(json!({"root":root,"path":dir,"kind":"构建缓存","reason":format!("{label} 缓存没有可独立验证的完整副本，保留。")}));
+                }
+            }
             match &usage {
                 Ok(usage) => {
                     let result = folder::collect(
                         platform,
+                        data,
                         root,
                         &activity,
                         usage,
@@ -572,6 +759,13 @@ mod inventory {
             }
             for path in paths {
                 check()?;
+                if selection
+                    .candidates
+                    .iter()
+                    .any(|(_, t)| t.is_folder() && path.starts_with(t.path()))
+                {
+                    continue;
+                }
                 if inspected >= 64 {
                     limited = true;
                     break 'projects;
@@ -581,18 +775,49 @@ mod inventory {
                     skipped = true;
                     continue;
                 };
-                let cache = relative.ends_with(".tsbuildinfo");
+                let cache = !relative.ends_with(".dmg");
                 let target = (|| -> PResult<Target> {
                     let meta = path.symlink_metadata().map_err(|_| "无法读取文件身份")?;
                     if !meta.is_file() || meta.uid() != local.uid() {
                         return Err("非本人普通文件或存在链接".into());
                     }
-                    if meta.len() > budget {
+                    let mut cost = meta.len();
+                    if relative.ends_with(".rmeta") {
+                        cost = cost.saturating_add(
+                            path.with_extension("rlib")
+                                .symlink_metadata()
+                                .map_err(err)?
+                                .len(),
+                        );
+                    }
+                    if crate::automatic::incremental(relative).is_some() {
+                        let library = cache::incremental::library(root, relative, &local, check)?;
+                        cost = cost.saturating_add(library.symlink_metadata().map_err(err)?.len());
+                    }
+                    if crate::automatic::store_copy(relative) {
+                        cost = cost.saturating_mul(2).saturating_add(24 * 1024 * 1024);
+                    }
+                    if crate::automatic::npm_blob(relative) {
+                        // Original tarball, manifest, lock and index are read again.
+                        cost = cost.saturating_mul(2).saturating_add(10 * 1024 * 1024);
+                    }
+                    if cost > budget {
                         limited = true;
                         return Err("超出本轮自动检查上限".into());
                     }
-                    budget -= meta.len();
-                    let t = candidate(platform, root, relative, check)?;
+                    budget -= cost;
+                    let t = if cache {
+                        root_check(root)?;
+                        cache::candidate(
+                            platform,
+                            root,
+                            relative,
+                            check,
+                            Some((usage.as_ref().map_err(Clone::clone)?, &mut catalog)),
+                        )?
+                    } else {
+                        candidate(platform, root, relative, check)?
+                    };
                     if t.root_key != key || !files.insert(t.identity.key.clone()) {
                         skipped = true;
                         return Err("项目身份变化或重复文件".into());
@@ -608,13 +833,61 @@ mod inventory {
                     }
                 };
                 bytes += target.allocated;
-                let item = json!({"id":id(),"root":root,"path":relative,"kind":if cache {"编译缓存"} else {"旧版发布包"},"bytes":target.allocated,
-                    "selectable":true,"reason":if cache {cache::REASON} else {"包名匹配，版本低于项目声明，当前包存在且 Git 已忽略旧包。旧包可能是唯一副本。"}});
+                let mut item = json!({"id":id(),"root":root,"path":relative,"kind":if cache {"编译缓存"} else {"旧版发布包"},"bytes":target.allocated,
+                    "selectable":true,"suggested":cache,"reason":if cache {cache::REASON} else {"包名匹配，版本低于项目声明，当前包存在且 Git 已忽略旧包。旧包可能是唯一副本。"}});
+                if crate::automatic::incremental(relative).is_some() {
+                    item["provenance"] = json!("cargo-incremental-object-v1");
+                    item["reason"]=json!("同名编译库中有完整对象。下次重编可能提示旧对象缺失，重建后原增量目录可能失效。");
+                } else if crate::automatic::store_copy(relative) {
+                    item["provenance"] = json!(if relative.starts_with(".yarn/") {
+                        "yarn-archive-v1"
+                    } else {
+                        "pnpm-store-file-v1"
+                    });
+                    item["reason"]=json!("已核对锁文件、安装方式和全局原件，仅移除闲置的项目副本。切回旧缓存可能需重新下载。");
+                } else if relative.ends_with(".rmeta") {
+                    item["provenance"] = json!("cargo-rlib-v1");
+                    item["reason"]=json!("已核对 Cargo 编译记录，同名库含完整副本。只移除元数据，下次构建可能重新编译依赖。");
+                } else if target.cache_guard.as_ref().is_some_and(|g| g.registry) {
+                    item["provenance"] = json!("npm-registry-copy-v1");
+                    item["reason"]=json!("已核对锁文件、两份 npm 索引和内容。仅移除项目缓存副本，保留全局缓存和已安装依赖。另行指定项目缓存时可能需重新下载。");
+                } else if crate::automatic::npm_blob(relative) {
+                    item["provenance"] = json!("npm-local-tarball-v1");
+                    item["reason"]=json!("已核对本地原包、锁文件和 npm 缓存摘要。仅移除项目内的重复缓存，保留原包及已安装依赖。");
+                } else if relative == crate::automatic::NPM {
+                    item["provenance"] = json!("npm-lock-v3");
+                    item["reason"]=json!("已核对 npm 锁文件。只移除重复的安装索引，保留依赖和项目锁文件，下次安装时重建。");
+                }
                 selection.candidates.push((item, target));
                 report(inspected_roots.len(), selection.candidates.len(), bytes);
             }
         }
-        progress(json!({"stage":"projects","checked":inspected_roots.len(),"files":selection.candidates.len(),"bytes":bytes}));
+        limited |= catalog.limited;
+        catalog.report(&mut retained);
+        *memo = catalog.memo;
+        // A silent negative result clears the whole batch. Never infer which
+        // paths are idle from partial output, PID lists or an error message.
+        check()?;
+        let paths: Vec<_> = selection
+            .candidates
+            .iter()
+            .filter(|(_, t)| t.cache_guard.is_some())
+            .map(|(_, t)| t.path())
+            .collect();
+        if closed_group(&paths).is_err() {
+            for (item, target) in std::mem::take(&mut selection.candidates) {
+                check()?;
+                if target.cache_guard.is_some() && ensure_closed(&target.path()).is_err() {
+                    bytes -= target.allocated;
+                    retained.push(json!({"root":target.root,"path":target.relative,"kind":"编译缓存","reason":"文件正在使用或无法核实占用"}));
+                } else {
+                    selection.candidates.push((item, target));
+                }
+            }
+        }
+        progress(
+            json!({"stage":"projects","checked":inspected_roots.len(),"files":selection.candidates.len(),"bytes":bytes}),
+        );
         let mut warnings = vec![];
         if ["errors", "unverified"]
             .iter()
@@ -633,6 +906,12 @@ mod inventory {
         }
         if limited {
             warnings.push("达到自动检查上限，未检查的项目和文件全部保留。可单独盘点项目。");
+        }
+        // A preference key is stable across scan-local IDs. It never authorizes a move.
+        for (row, target) in &mut selection.candidates {
+            let inputs = target.cache_guard.as_ref().map(|guard| &guard.sources);
+            let proof = serde_json::to_vec(&(&*target, inputs)).map_err(err)?;
+            row["fingerprint"] = json!(format!("{:x}", Sha256::digest(proof)));
         }
         selection.inventory = id();
         selection
@@ -659,9 +938,10 @@ mod inventory {
             .collect();
         if let Some(rows) = report["observed"].as_array_mut() {
             rows.retain(|r| {
-                let path = r["location"].as_str().map(str::to_owned).or_else(|| {
-                    Some(format!("{}/{}", r["root"].as_str()?, r["path"].as_str()?))
-                });
+                let path = r["location"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .or_else(|| Some(format!("{}/{}", r["root"].as_str()?, r["path"].as_str()?)));
                 !path.is_some_and(|p| explained.contains(&p))
             });
         }
@@ -943,15 +1223,17 @@ impl Engine {
                 epoch,
                 ..Default::default()
             };
-            let report = inventory::recommendations(
+            let mut report = inventory::recommendations(
+                &mut self.memo,
                 self.platform.as_ref(),
-                &self.data.metadata().map_err(err)?,
+                &self.data,
                 scan,
                 &mut selection,
                 check,
                 progress,
             )?;
             check()?;
+            report["verification"] = json!({"hashed":self.memo.hashed,"reused":self.memo.reused});
             self.project = selection;
             Ok(report)
         }
@@ -1021,7 +1303,7 @@ impl Engine {
         #[cfg(unix)]
         {
             if let Some(folder) = &target.folder {
-                return folder::verify(self.platform.as_ref(), target, folder);
+                return folder::verify(self.platform.as_ref(), &self.data, target, folder);
             }
             let actual = inventory::candidate(
                 self.platform.as_ref(),
@@ -1091,6 +1373,18 @@ impl Engine {
         Ok(json!({"id":preview,"bytes":total,"items":items}))
     }
 
+    /// A late cancellation must never revoke a different window's newer preview.
+    pub fn cancel_project_preview(&mut self, preview_id: &str) {
+        if self
+            .project
+            .preview
+            .as_ref()
+            .is_some_and(|p| p.0 == preview_id)
+        {
+            self.project.preview = None;
+        }
+    }
+
     pub fn execute_project(&mut self, preview_id: String) -> PResult<Value> {
         let prior = self.project_rows(Some(&preview_id))?;
         if !prior.is_empty() {
@@ -1130,11 +1424,7 @@ impl Engine {
                 Err(reason) => ("skipped", target.receipt(&key, "已跳过", &reason)),
                 Ok(()) => match self.recycle_target(&target) {
                     Ok(result) => {
-                        let mut row = target.receipt(
-                            &key,
-                            "已移入废纸篓",
-                            target.moved_note(),
-                        );
+                        let mut row = target.receipt(&key, "已移入废纸篓", target.moved_note());
                         row["freeDelta"] =
                             json!(result.after_bytes as i64 - result.before_bytes as i64);
                         row["canRestore"] = json!(true);
@@ -1243,7 +1533,11 @@ impl Engine {
         let location = parse::<Value>(token).ok()?["location"].as_str()?.to_owned();
         let key = &t.identity.key;
         // An unreadable location proves nothing, so the receipt stays as it is.
-        if self.platform.entry_present(Path::new(&location), key).ok()? {
+        if self
+            .platform
+            .entry_present(Path::new(&location), key)
+            .ok()?
+        {
             return None;
         }
         let mut row = receipt.clone();

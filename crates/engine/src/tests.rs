@@ -16,7 +16,7 @@ impl Drop for Sandbox {
     }
 }
 #[derive(Default)]
-struct TestPlatform {
+pub(crate) struct TestPlatform {
     recycled: AtomicUsize,
     stopped: AtomicBool,
     service_replaced: AtomicBool,

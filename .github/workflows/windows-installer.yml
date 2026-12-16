@@ -1,0 +1,63 @@
+name: Windows x64 installer
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  installer:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: rustup toolchain install 1.92.0 --profile minimal
+      - run: npm ci
+      - run: node --test acceptance/model.test.cjs
+      - run: cargo test --locked --manifest-path crates/engine/Cargo.toml automatic::
+      - run: npm run tauri -- build --bundles nsis -- --locked
+      - name: Install and check the desktop host
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = @(Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe)
+          if ($setup.Count -ne 1) { throw 'Expected a single installer' }
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $out = "Custodian-$version-Windows-x64-setup.exe"
+          Copy-Item $setup[0].FullName $out
+          $dest = Join-Path $env:RUNNER_TEMP 'CustodianSmoke'
+          $result = Start-Process -FilePath $setup[0].FullName -ArgumentList "/S /D=$dest" -PassThru -Wait
+          if ($result.ExitCode -ne 0) { throw "Setup failed ($($result.ExitCode))" }
+          $exe = Join-Path $dest 'custodian.exe'
+          if ((Get-FileHash $exe).Hash -ne (Get-FileHash src-tauri/target/release/custodian.exe).Hash) {
+            throw 'Installed executable differs from the release build'
+          }
+          $env:CUSTODIAN_RUN_ID = [guid]::NewGuid().ToString()
+          $profileRoot = Join-Path $env:LOCALAPPDATA "local.custodian.m1/runs/$env:CUSTODIAN_RUN_ID"
+          $log = Join-Path $profileRoot 'window-events.jsonl'
+          $hostProcess = Start-Process -FilePath $exe -PassThru
+          try {
+            for ($i=0; $i -lt 60 -and !(Test-Path $log); $i++) {
+              if ($hostProcess.HasExited) { throw 'Exited before opening' }
+              Start-Sleep 1
+            }
+            Start-Sleep 5
+            $event = Get-Content $log -First 1 | ConvertFrom-Json
+            if ($hostProcess.HasExited -or $event.pid -ne $hostProcess.Id -or $event.event -ne 'opened') {
+              throw 'Window startup mismatch'
+            }
+            if (!(Test-Path (Join-Path $profileRoot 'custodian.sqlite3'))) { throw 'No isolated database' }
+            Write-Host 'PASS Windows x64 install, binary match and isolated host startup'
+          } finally {
+            if (!$hostProcess.HasExited) { $hostProcess.Kill() }
+          }
+          Get-FileHash $out | Format-List
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Custodian-Windows-x64
+          path: Custodian-*-Windows-x64-setup.exe
+          if-no-files-found: error

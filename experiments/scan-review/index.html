@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'self' file:">
+<title>Custodian · 项目整理实验</title>
+<style>
+:root{font:15px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;color:#19352e;background:#e4ebe8;--ink:#19352e;--muted:#546d64;--paper:#fbfcfa;--rule:#dbe4df;--soft:#edf3ef;--mint:#09674f;--cta:#09674f;--on:#fff;--warn:#915116;--hint:#fff4df;--nav:#11382f}
+*{box-sizing:border-box}
+body,h1,h2,p{margin:0}
+body{display:grid;place-items:center;min-height:100vh}
+#app{width:min(1150px,100vw);height:min(830px,100dvh);display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:var(--paper);box-shadow:0 24px 70px #13392b20;overflow:hidden}
+@media(min-width:1200px) and (min-height:860px){#app{border-radius:19px}}
+header,footer,.line,.row,.modes,.brand{display:flex;align-items:center;gap:12px}
+header{padding:13px 4%;background:var(--nav);color:#e2f7ed;font-size:13px}
+.brand{font-size:17px;font-weight:650;letter-spacing:.2px;gap:7px}
+header small{color:#b6dcd0}
+.space{flex:1}
+button,select{font:inherit;color:inherit;padding:7px 13px;cursor:pointer;border:1px solid var(--rule);background:var(--paper);border-radius:9px;font-weight:550}
+button:hover:not(:disabled){border-color:var(--mint);filter:brightness(.97)}
+button:disabled{opacity:.42;cursor:default}
+button.primary{background:var(--cta);color:var(--on);border-color:transparent;padding:10px 21px}
+button.text{border:0;background:none;color:var(--mint);padding:4px}
+header button,header select{font-size:13px;color:inherit;background:#224a40;border-color:#46685f}
+input{width:18px;height:18px;accent-color:var(--mint);margin:0;flex:none}
+:focus-visible{outline:3px solid #3697d8;outline-offset:3px}
+main{overflow:auto;padding:clamp(18px,3.4vw,45px) 5% 30px}
+main:focus{outline:none}
+h1{font-size:clamp(25px,3vw,34px);line-height:1.25;letter-spacing:-.6px}
+h2{font-size:17px}
+p,small,summary{color:var(--muted)}
+small,summary,.minor{font-size:13px}
+h1+p,.lead{margin-top:8px}
+.intro{display:grid;align-content:center;max-width:710px;margin:auto;padding-block:30px}
+.intro>img{margin-bottom:20px}
+.sources{border-block:1px solid var(--rule);margin:25px 0 16px}
+.sources label{display:flex;align-items:center;gap:13px;padding:14px 0}
+.sources label+label{border-top:1px solid var(--rule)}
+.sources small{margin-left:auto}
+label,summary{cursor:pointer}
+footer{padding:15px 5%;border-top:1px solid var(--rule);background:var(--soft);flex-wrap:wrap}
+footer small{display:block}
+.notice{font-size:14px;color:var(--warn);background:var(--hint);padding:9px 13px;border-radius:7px;margin:13px 0}
+.toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:22px 0}
+.modes{padding:3px;border-radius:10px;background:var(--soft);gap:0}
+.modes button{background:none;border:0;color:var(--muted);padding:6px 17px;font-size:14px}
+.modes [aria-pressed=true]{background:var(--paper);color:var(--ink);box-shadow:0 1px 5px #172e2322}
+.section{margin:20px 0 6px;border-bottom:1px solid var(--rule);padding-bottom:8px;flex-wrap:wrap}
+.section small{overflow-wrap:anywhere}
+.row{align-items:flex-start;padding:15px 0;border-bottom:1px solid var(--rule);gap:14px}
+.row input{margin-top:4px}
+.row .space{min-width:0;overflow-wrap:anywhere}
+.row p{font-size:14px;margin-top:3px}
+.row strong{font-variant-numeric:tabular-nums;white-space:nowrap;font-size:14px}
+.tag{font-size:12px;font-weight:600;color:var(--mint);padding:2px 7px;background:var(--soft);border-radius:5px;display:inline-block;margin-left:9px}
+.tag.ask{color:var(--warn);background:var(--hint)}
+.tag.lock{color:var(--muted)}
+details{margin-top:5px}
+details div,code{font:13px/1.6 ui-monospace,monospace;overflow-wrap:anywhere}
+details div{padding:9px 13px;background:var(--soft);border-radius:7px;margin-top:5px}
+summary{width:fit-content}
+summary:hover{color:var(--mint)}
+.symbol{width:18px;text-align:center;color:var(--muted)}
+.dot{width:9px;height:9px;border-radius:50%;background:#54deaf}
+progress{width:100%;margin-top:25px;accent-color:var(--mint)}
+@media(max-width:720px){
+ header{padding:10px 3%;gap:7px;flex-wrap:wrap}header select,header button{padding:6px}.brand{font-size:15px}
+ footer{padding:10px 4%;gap:7px}main{padding:18px 4%}.toolbar{margin:13px 0}.row{gap:9px}
+ .modes button{padding:5px 10px}.section{gap:6px}.sources small{font-size:12px}
+}
+@media(max-width:480px){header small{order:4;width:100%}.line{flex-wrap:wrap}.row strong{font-size:12px}footer .space{flex-basis:100%}.sources label{flex-wrap:wrap}.sources small{margin:0}.row button{padding:6px}.tag{margin-left:4px}}
+@media(prefers-color-scheme:dark){
+ :root{color-scheme:dark;color:#def3ea;background:#0d1c19;--ink:#f2fcf6;--muted:#aec4bb;--paper:#172c26;--rule:#355147;--soft:#243d35;--mint:#78ebc3;--cta:#77e7bb;--on:#092c20;--warn:#ffd599;--hint:#473620}
+}
+</style>
+<div id="app"></div>
+<script src="selection.js"></script>
+<script>
+'use strict'
+// Only synthetic observations. Never consumes IPC, local files or URL data.
+const app=document.querySelector('#app')
+const sources=['Codex','Claude Code','Gemini CLI']
+const projects=['~/Studio/Atlas','~/Sandbox/Atlas','~/Studio/Lumen']
+const rows=[
+ // id, project, references, category, resource, MiB, decision, reason, detail
+ ['web',0,[0,1],'编译缓存','网页编译缓存',96,'建议','输入和编译配置匹配。下次构建会稍慢。','web/tsconfig.tsbuildinfo','校验过源码指纹 · 未观察到占用 · 12 天前更新'],
+ ['dmg',0,[0,1],'旧安装包','Atlas 1.3 安装包',628,'需确认','已找到 2.0 版。旧版可能是唯一副本，确认有备份再选。','release/Atlas-1.3.0.dmg','版本来自 package.json · 当前包在场 · 未核实外部备份'],
+ ['tree',0,[0,1],'工作树','登录修复分支',1840,'保留','有独有的 .env 和未推送提交，已停止编辑也要保留。','.claude/worktrees/login','分支 fix/login · 1 个本地提交 · Git 忽略文件与主目录不同'],
+ ['live',0,[0,1],'服务','本地预览 · 端口 5173',null,'保留','启动器已退出，服务仍在监听。无法判断其他人是否还在用。','web','仅从工作目录关联 · 两次采样身份相符 · 不提供停止操作'],
+ ['cache',1,[0],'编译缓存','演示版编译缓存',64,'建议','配置和源码指纹匹配，可以在下次编译时重新生成。','tsconfig.tsbuildinfo','17 天前更新 · 未观察到占用 · 与 Studio 下的同名项目独立'],
+ ['build',1,[0],'构建目录','Rust 构建目录',2360,'保留','夹有手写笔记。仅凭目录名无法证明每个文件都能重建。','target','30 天前更新 · 找到 notes.md · Git 已忽略整个目录'],
+ ['deps',2,[2],'依赖','共享依赖',968,'保留','存在其他项目的硬链接。需要联网重装，独占空间未知。','node_modules','多处引用 · 不计入本次选择 · 今天仍有工作记录'],
+ ['log',2,[2],'会话','项目迁移前的记录',null,'保留','旧路径已不可用，无法核实新位置或任务状态。','旧位置 ~/Archive/Lumen','仅同名线索 · 无法归属 · 保留会话记录']
+].map(([id,project,refs,kind,name,size,decision,reason,path,evidence])=>({id,project,refs,kind,name,size,decision,reason,path,evidence}))
+const modes=['项目','Agent','资源类型']
+const scenarios=['正常扫描','部分受限','预览后变化','恢复冲突','仅保留项','复扫排除']
+let scope=new Set([0,1,2]), mode=0, scenario=0, phase='home', chosen=new Set(), intent=new Set()
+let generation=0, review, ticket, scopeKey
+let compact=false, timer, plan=[], restored=new Set(), failed=new Set(), skipped=new Set(), expanded=new Set()
+const names=r=>r.refs.filter(i=>scope.has(i)).map(i=>sources[i]).join('、')
+const items=()=>scenario!==5?rows:['A','B','C'].map((name,i)=>{
+  const busy=i===1&&generation===2
+  return {...rows[0],id:name,project:i,refs:[i],name:name+' · 编译缓存',path:'tsconfig.tsbuildinfo',
+    decision:busy?'保留':'建议',reason:busy?'有进程正在使用，复扫后再看。':'已核对配置和源码，重建会稍慢。',evidence:busy?'仍有打开文件':'本轮没有观察到使用者'}
+})
+const visible=()=>items().filter(r=>names(r) && (scenario!==4||r.decision==='保留') && !(scenario===1&&r.project===1))
+const selected=()=>visible().filter(r=>chosen.has(r.id)&&r.decision!=='保留')
+const size=list=>list.reduce((n,r)=>n+r.size,0)+' MiB'
+const button=(act,text,cls='',off=false)=>`<button data-act="${act}" class="${cls}" ${off?'disabled':''}>${text}</button>`
+const path=r=>r.id==='log'?r.path:projects[r.project]+'/'+r.path
+const group=r=>r.id==='log'&&mode===0?'无法归属': [projects[r.project],names(r),r.kind][mode]
+function change(next){
+  clearTimeout(timer)
+  phase=next
+  render()
+  app.querySelector('main').focus()
+}
+function inventory(){
+  return visible().map(r=>({...r,project:projects[r.project],fingerprint:r.id+'-fixture-v1',
+    id:generation+'-'+r.id,ready:r.decision!=='保留'}))
+}
+function sync(ids){
+  chosen=new Set(visible().filter(r=>ids.includes(generation+'-'+r.id)).map(r=>r.id))
+}
+function pick(ids,on){
+  sync(review.pick(ids.map(id=>generation+'-'+id),on))
+}
+function start(){
+  const key=JSON.stringify([scenario,[...scope].sort()])
+  ticket=null
+  review?.cancel()
+  chosen.clear();intent.clear();expanded.clear();restored.clear();failed.clear();skipped.clear();plan=[]
+  change('scanning')
+  timer=setTimeout(()=>{
+    if(!review||scopeKey!==key){
+      review=createReview();generation=0;scopeKey=key
+    }
+    generation++
+    sync(review.scan(inventory()))
+    change('review')
+  },550)
+}
+function totals(){
+  return `<div class="space"><b>已选 ${selected().length} 项 · ${new Set(selected().map(r=>r.project)).size} 个项目 · ${size(selected())}</b><small>移入废纸篓不会立即释放等量空间</small></div>`
+}
+function resource(r){
+  const locked=r.decision==='保留'
+  const context=mode===0?names(r):r.id==='log'?'无法归属':projects[r.project]
+  return `<div class="row" data-row="${r.id}">
+    ${locked?'<span class="symbol" aria-label="已保护">—</span>':`<input id="${r.id}" type="checkbox" ${chosen.has(r.id)?'checked':''} aria-describedby="why-${r.id}">`}
+    <div class="space"><b>${locked?r.name:'<label for="'+r.id+'">'+r.name+'</label>'}</b><span class="tag ${locked?'lock':r.decision==='建议'?'':'ask'}">${r.decision}</span>
+    ${compact?'':`<p id="why-${r.id}">${r.reason}</p>`}
+    <details data-id="${r.id}" ${expanded.has(r.id)?'open':''}><summary>${context} · 查看依据</summary>
+      <div>${compact?`<span id="why-${r.id}">${r.reason}</span><br>`:''}${path(r)}<br>${r.evidence}<br>会话线索来自 ${names(r)}，无法据此确认创建者。</div></details></div>
+    <strong>${r.size===null?'—':r.size+' MiB'}</strong></div>`
+}
+function results(){
+  const list=visible()
+  const sections=[...new Set(list.map(group))]
+  return `<h1>${scenario===1?'部分扫描完成':list.length?'查看整理建议':'本次范围内没有候选'}</h1>
+    <p>${list.filter(r=>r.decision==='建议').length} 项建议 · ${list.filter(r=>r.decision==='需确认').length} 项需确认 · ${list.filter(r=>r.decision==='保留').length} 项保留。任务是否完成由你判断。</p>
+    ${scenario===1?'<div role="alert" class="notice">模拟权限不足。Sandbox 下的项目未检查，未计入本次结果。</div>':''}
+    <div class="toolbar"><div class="modes" aria-label="分组">${modes.map((m,i)=>`<button data-act="mode${i}" aria-pressed="${i===mode}">${m}</button>`).join('')}</div>
+    ${button('compact',compact?'展开理由':'折叠理由','text minor')}<div class="space"></div>${button('home','修改范围' ,'text')}</div>
+    <div class="line minor">${button('rescan','重新扫描')}${button('exclude','排除全部编译缓存','',!list.some(r=>r.kind==='编译缓存'&&chosen.has(r.id)))}<small>第 ${generation} 次 · 同范围复扫保留排除</small></div>
+    ${sections.map(g=>{
+      const members=list.filter(r=>group(r)===g)
+      const index=projects.indexOf(g)
+      return `<div class="section line"><h2>${g}</h2><small>${members.length} 项</small><div class="space"></div>
+      ${index<0?'':button('intent'+index,intent.has(index)?'已标记收尾 · 撤回':'标记收尾','text minor')}</div>
+      ${intent.has(index)?'<p class="minor">只记录本轮意图，仍保留有风险的资源。</p>':''}
+      ${members.map(resource).join('')}`
+    }).join('')}`
+}
+function render(){
+  let main,foot
+  if(phase==='home'){
+    main=`<section class="intro"><img alt="" src="../../docs/brand/logo-256.png" width="76" height="76">
+      <h1>从哪些 AI 工具开始扫描？</h1><p>先选 AI 工具，扫描后再决定要移动哪些文件。</p>
+      <div class="sources">${sources.map((s,i)=>`<label><input type="checkbox" data-source="${i}" ${scope.has(i)?'checked':''}><b>${s}</b><small>${['~/.codex/sessions','~/.claude/projects','~/.gemini/tmp'][i]}</small></label>`).join('')}</div>
+      <p>这里只演示扫描流程。不会读取本机项目，也不会移动真实文件。</p></section>`
+    foot=`<div class="space">已选 ${scope.size} 个来源</div>`+button('start','扫描','primary',!scope.size)
+  }else if(phase==='scanning'){
+    main='<section class="intro"><h1>正在核对项目和使用情况…</h1><progress></progress></section>'
+    foot='<div class="space">只读扫描</div>'+button('home','取消扫描')
+  }else if(phase==='review'){
+    main=results()
+    foot=totals()+button('confirm','核对清单','primary',!selected().length)
+  }else{
+    const done=phase==='receipt'
+    const moved=plan.filter(r=>!skipped.has(r.id))
+    main=`<h1>${done?'本次整理结果':'确认要移动的文件'}</h1>
+      <p>${done?'已移入废纸篓 '+moved.length+' 项 · 已恢复 '+restored.size+' 项 · 跳过 '+skipped.size+' 项。磁盘净变化未知。':'仅移动下列文件。其余 '+(visible().length-plan.length)+' 项留在原处，源码和会话保持不变。'}</p>
+      ${plan.map(r=>`<div class="row" data-row="${r.id}"><div class="space"><b>${r.name}</b><br><code>${path(r)}</code>
+      <p>${!done?r.reason:skipped.has(r.id)?'文件已变化，已跳过。请重新扫描。':restored.has(r.id)?'已恢复至原路径':failed.has(r.id)?'原路径已有同名文件，未覆盖。原件保留在废纸篓。':'已移入废纸篓'}</p></div>
+      <strong>${r.size} MiB</strong>${done&&!restored.has(r.id)&&!skipped.has(r.id)&&!failed.has(r.id)?button('restore-'+r.id,'恢复'):''}</div>`).join('')}
+      <p class="notice">${done?'恢复需要废纸篓中的原件仍在且原路径空闲。结束演示后会重置记录。':'确认时会再次检查文件。发生变化的项目会跳过。'}</p>`
+    foot=done?`<div class="space">本次移动 ${size(moved)} · 仍在废纸篓 ${size(moved.filter(r=>!restored.has(r.id)))}</div>`+button('home','结束演示','primary'):
+      totals()+button('back','返回修改')+button('move','模拟移入废纸篓','primary')
+  }
+  app.innerHTML=`<header><div class="brand"><span class="dot"></span>Custodian</div><small>交互实验 · 合成数据</small><div class="space"></div>
+  <select aria-label="测试场景" ${phase==='home'?'':'disabled'}>${scenarios.map((x,i)=>`<option ${i===scenario?'selected':''}>${x}</option>`).join('')}</select>
+  ${button('reset','重置')}</header><main tabindex="-1">${main}</main><footer aria-live="polite">${foot}</footer>`
+}
+app.addEventListener('toggle',e=>{
+  const id=e.target.dataset.id
+  if(id) e.target.open?expanded.add(id):expanded.delete(id)
+},true)
+app.onchange=e=>{
+  const t=e.target
+  if(t.tagName==='SELECT'){scenario=t.selectedIndex;return}
+  if(t.dataset.source!==undefined){
+    const i=Number(t.dataset.source)
+    t.checked?scope.add(i):scope.delete(i)
+    render();app.querySelector('[data-source="'+i+'"]').focus()
+  }else if(phase==='review'){
+    pick([t.id],t.checked)
+    app.querySelector('[data-act=exclude]').disabled=!visible().some(r=>r.kind==='编译缓存'&&chosen.has(r.id))
+    app.querySelector('footer').innerHTML=totals()+button('confirm','核对清单','primary',!selected().length)
+  }
+}
+app.onclick=e=>{
+  const a=e.target.closest('button')?.dataset.act
+  if(!a)return
+  if(a==='reset'){review=null;mode=0;compact=false;scenario=0;scope=new Set([0,1,2]);change('home');return}
+  if(a==='home'){if(phase==='receipt')review=null;change('home');return}
+  if(phase==='home'&&a==='start'&&scope.size)start()
+  else if(phase==='review'&&a==='rescan')start()
+  else if(phase==='review'&&a==='exclude'){pick(visible().filter(r=>r.kind==='编译缓存').map(r=>r.id),false);render()}
+  else if(phase==='review'&&a==='compact'){compact=!compact;expanded.clear();render();app.querySelector('[data-act=compact]').focus()}
+  else if(phase==='review'&&a.startsWith('mode')){mode=Number(a.slice(-1));render();app.querySelector('[aria-pressed=true]').focus()}
+  else if(phase==='review'&&a.startsWith('intent')){
+    const i=Number(a.slice(-1)), scroll=app.querySelector('main').scrollTop
+    intent.has(i)?intent.delete(i):intent.add(i)
+    render();app.querySelector('main').scrollTop=scroll;app.querySelector('[data-act="'+a+'"]').focus()
+  }else if(phase==='review'&&a==='confirm'&&selected().length){ticket=review.preview();if(ticket){plan=selected();change('confirm')}}
+  else if(phase==='confirm'&&a==='back'){review.cancel();plan=[];change('review')}
+  else if(phase==='confirm'&&a==='move'){
+    const live=inventory()
+    if(scenario===2)live.find(r=>r.id===ticket[0].id).fingerprint='changed'
+    const passed=review.check(ticket,live)
+    if(!passed){start();return}
+    for(const r of plan)if(!passed.includes(generation+'-'+r.id))skipped.add(r.id)
+    change('receipt')
+  }else if(phase==='receipt'&&a.startsWith('restore-')){
+    const id=a.slice(8)
+    if(scenario===3&&id===plan[0].id)failed.add(id)
+    else restored.add(id)
+    change('receipt')
+  }
+}
+document.onkeydown=e=>{
+  if(e.key==='Escape'&&phase==='confirm')app.querySelector('[data-act=back]').click()
+  if(e.key==='Escape'&&phase==='scanning')change('home')
+}
+render()
+</script>
+</html>

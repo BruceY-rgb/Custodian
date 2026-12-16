@@ -1,6 +1,11 @@
 //! Custodian's local M1 execution journal. The IPC boundary accepts opaque IDs only.
+pub mod automatic;
 #[cfg(unix)]
 mod checkouts;
+mod build_record;
+pub use build_record::inspect_build_record;
+#[cfg(target_os = "macos")]
+pub use project::provenance::cargo_check;
 mod gemini;
 mod history_actions;
 mod project;
@@ -250,6 +255,8 @@ fn check_directory(path: &Path) -> PResult<()> {
 }
 
 pub struct Engine {
+    #[cfg(target_os="macos")]
+    memo:project::Memo,
     project: project::ProjectSelection,
     db: Connection,
     data: PathBuf,
@@ -268,6 +275,8 @@ impl Engine {
             data,
             platform,
             project: project::ProjectSelection::default(),
+            #[cfg(target_os="macos")]
+            memo:Default::default(),
         };
         engine.reconcile()?;
         engine.open_projects()?;

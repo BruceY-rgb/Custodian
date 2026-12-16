@@ -7,9 +7,9 @@ import {
   type ScanProgress,
   type Snapshot,
 } from '../bridge'
-import type { ProjectReceipt } from '../project-cleanup'
 import {
   fixtureName,
+  type ProjectReceipt,
   type RecommendationPlan,
   type Workspace,
 } from '../workspace-model'
@@ -33,7 +33,8 @@ function item(
     root: '~/Code/' + project,
     path,
     bytes: Math.round(gb * GB),
-    reason: '',
+    fingerprint: 'demo-' + id,
+    reason: suggested ? '可重新生成，下次编译可能稍慢。' : '请先确认不再需要，旧版本可能是唯一副本。',
     kind,
     selectable: true,
     suggested,
@@ -41,16 +42,13 @@ function item(
   }
 }
 const demoItems: Item[] = [
-  item(1, '构建产物', 'atlas-console', 'src-tauri/target', 2.1),
-  item(2, '构建产物', 'api-gateway', '.next', 0.9),
-  item(3, '构建产物', 'docs-site', '.next', 0.7),
-  item(4, '构建产物', 'custodian', 'crates/engine/target', 0.8),
-  item(5, '构建产物', 'mobile-bff', 'target', 0.7),
+  item(1, '编译缓存', 'atlas-console', 'tsconfig.tsbuildinfo', 0.002),
+  item(2, '编译缓存', 'api-gateway', 'tsconfig.tsbuildinfo', 0.003),
   item(6, '闲置工作树', 'atlas-console', '.claude/worktrees/fix-auth', 0.5, false),
   item(7, '闲置工作树', 'custodian', '.codex/worktrees/refactor-ui', 0.4, false),
   item(8, '闲置工作树', 'api-gateway', '.claude/worktrees/migrate-db', 0.4, false),
-  item(9, '旧安装包', 'atlas-console', 'dist/Atlas-0.8.2.dmg', 1.2),
-  item(10, '旧安装包', 'atlas-console', 'dist/Atlas-0.8.3.dmg', 1.2),
+  item(9, '旧版发布包', 'atlas-console', 'dist/Atlas-0.8.2.dmg', 1.2, false),
+  item(10, '旧版发布包', 'atlas-console', 'dist/Atlas-0.8.3.dmg', 1.2, false),
   item(11, '编译缓存', 'docs-site', 'tsconfig.tsbuildinfo', 0.1),
 ]
 const demoWorkspace = (found: boolean): Workspace => ({
@@ -76,6 +74,7 @@ const demoWorkspace = (found: boolean): Workspace => ({
             name: name as string,
             path: '~/' + name,
             projectName: name as string,
+            projectPath: '~/Code/' + String(name).toLowerCase().replace(' ', '-'),
             bytes: Math.round((gb as number) * GB),
             at: Date.now() - 86400000 * 3,
             // A couple of rows with live processes, so the glance view has something running.
@@ -100,7 +99,8 @@ const demoWorkspace = (found: boolean): Workspace => ({
         items: demoItems,
         bytes: demoItems.reduce((n, i) => n + i.bytes, 0),
         projects: 5,
-        protected: 3,
+        protected: 1,
+        retained: [{root:'~/Code/custodian',path:'target',kind:'构建产物',reason:'无法证明全部内容都能重建，保留整个目录。'}],
         observed: [
           { root: '~/Code/atlas-console', kind: '关联程序', reason: '', name: 'next dev', pid: 4310, ports: [3000] },
           { root: '~/Code/api-gateway', kind: '关联程序', reason: '', name: 'cargo run', pid: 4377, ports: [8080] },
@@ -109,13 +109,13 @@ const demoWorkspace = (found: boolean): Workspace => ({
       }
     : undefined,
 })
-let demoFound = false
+let lastDemo = demoWorkspace(false)
 const demoReceipts = new Map<string, ProjectReceipt>()
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 export const api = {
   async load(): Promise<Workspace> {
-    if (demo) return demoWorkspace(demoFound)
+    if (demo) return lastDemo
     return command<Workspace>({ action: 'workspace' })
   },
   async snapshot(): Promise<Snapshot | undefined> {
@@ -141,8 +141,19 @@ export const api = {
           })
         }
       }
-      demoFound = true
-      return demoWorkspace(true)
+      const w = demoWorkspace(true)
+      w.scans[0].scope = scope
+      w.scans[0].rows = w.scans[0].rows.filter(r => scope.includes(r.source))
+      const rec = w.recommendations!
+      const projects = new Set(w.scans[0].rows.map(r => r.projectPath!))
+      rec.items = rec.items.filter(i => projects.has(i.root) && !demoReceipts.get('r-' + i.id)?.canRestore)
+      rec.bytes = rec.items.reduce((n,i) => n + i.bytes, 0)
+      rec.retained = rec.retained?.filter(r => projects.has(r.root))
+      rec.observed = rec.observed?.filter(r => projects.has(r.root))
+      rec.projects = projects.size
+      rec.protected = rec.retained?.length ?? 0
+      lastDemo = { ...w, recommendations: undefined }
+      return w
     }
     const off = await onScanProgress((p) => {
       if (p.scanId === scanId) progress(p)
@@ -167,6 +178,12 @@ export const api = {
       return { id: 'demo-preview', items, bytes: items.reduce((n, i) => n + i.bytes, 0) }
     }
     return command<Plan>({ action: 'preview_project', inventoryId, ids })
+  },
+  async cancelPreview(previewId: string) {
+    if (!demo) await command({ action: 'cancel_project_preview', previewId })
+  },
+  async history(): Promise<ProjectReceipt[]> {
+    return demo ? [...demoReceipts.values()] : command({ action: 'project_receipts' })
   },
   async execute(previewId: string, items: Item[]): Promise<ProjectReceipt[]> {
     if (demo) {
@@ -194,7 +211,9 @@ export const api = {
   async restore(receiptId: string): Promise<ProjectReceipt> {
     if (demo) {
       await wait(200)
-      return { ...demoReceipts.get(receiptId)!, status: '已恢复', canRestore: false }
+      const row = { ...demoReceipts.get(receiptId)!, status: '已恢复', canRestore: false }
+      demoReceipts.set(receiptId, row)
+      return row
     }
     return command<ProjectReceipt>({ action: 'restore_project', receiptId })
   },

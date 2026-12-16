@@ -1,4 +1,9 @@
 """Native Tauri acceptance. Only a new disposable project and test profile are eligible."""
+import automatic_fixture
+import space_fixture
+import shared_fixture
+import reuse_fixture
+import cargo_fixture
 import hashlib
 import json
 import os
@@ -16,6 +21,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = Path(__file__).resolve().parents[2]
 DIST = ROOT / 'dist'
+# A process listing alone can take over five seconds on a saturated host.
+# This only extends observer deadlines. User-facing timers and assertions stay fixed.
+WAIT_FACTOR = 8 if os.getloadavg()[0] > 2 * (os.cpu_count() or 1) else 1
 MIXED = ("mixed", "category", "cache-changed", "recheck")
 
 
@@ -42,7 +50,7 @@ with socket.socket() as sock:
     child = subprocess.Popen([sys.executable, "-IB", "-c", code, str(port)], cwd=directory, env=env,
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     listeners.append(child)
-    check(select.select([child.stdout], [], [], 5)[0], "fixture listener timed out")
+    check(select.select([child.stdout], [], [], 5*WAIT_FACTOR)[0], "fixture listener timed out")
     port = child.stdout.readline().strip()
     check(port.isdigit(), "fixture listener could not bind loopback")
     return int(port)
@@ -53,7 +61,7 @@ def verify_listeners(listeners, ports):
         check(child.poll() is None, "fixture listener exited")
         probe = subprocess.run(["/usr/sbin/lsof", "-nP", "-a", "-p", str(child.pid),
                                 "-iTCP:" + str(port), "-sTCP:LISTEN", "-Fpn"],
-                               capture_output=True, text=True, timeout=5)
+                               capture_output=True, text=True, timeout=5*WAIT_FACTOR)
         fields = [line for line in probe.stdout.splitlines() if line.startswith(("p", "n"))]
         check(probe.returncode == 0 and not probe.stderr and
               fields == ["p" + str(child.pid), "n127.0.0.1:" + str(port)],
@@ -163,12 +171,18 @@ def fixture(base, recommend, mixed=False):
 
 
 def exercise(work):
-    simple = "--simple" in sys.argv
+    review = "--review" in sys.argv
+    check(not review or len(sys.argv) == 2, "run --review on its own")
+    simple = review or "--simple" in sys.argv
     recommend = simple or any(flag in sys.argv for flag in ("--recommend", "--mixed", "--recheck"))
     result = []
     mode = "move"
     nonce = uuid.uuid4().hex
     driver = Path(__file__).with_name("simple_cleanup.js" if simple else "project_cleanup.js").read_bytes()
+
+    if review:
+        lab = ROOT / "experiments/scan-review"
+        driver = (lab / "selection.js").read_bytes() + b"\n" + (lab / "native.js").read_bytes()
 
     class Endpoint(BaseHTTPRequestHandler):
         def log_message(self, *unused):
@@ -178,19 +192,12 @@ def exercise(work):
             if self.path in ("/", "/index.html"):
                 content = (DIST / "index.html").read_bytes().replace(
                     b"</body>", b'<script defer src="/case.js"></script></body>')
-                if not simple:
-                    # Select the workbench before the app module runs. Its CSS
-                    # must also be available to the compact viewport check.
-                    css = next((DIST / "assets").glob("main-*.css")).name
-                    head = f'<head><script src="/route.js"></script><link rel="stylesheet" href="/assets/{css}">'
-                    content = content.replace(b"<head>", head.encode())
                 kind = "text/html"
-            elif self.path == "/route.js":
-                content = b"location.hash='legacy';"
-                kind = "application/javascript"
             elif self.path == "/case.js":
                 config = dict(mode=mode, root=str(project), nonce=nonce, run=env["CUSTODIAN_RUN_ID"],
-                              targets=[str(p) for p in eligible], ports=ports)
+                              targets=[str(p) for p in eligible], ports=ports, waitFactor=WAIT_FACTOR)
+                if review:
+                    config["proofs"] = [initial[p] for p in eligible]
                 content = ("const qa="+json.dumps(config)+";\n").encode()+driver
                 kind = "application/javascript"
             elif self.path in ("/logo.png", "/agents/gemini.png", "/agents/codex.png", "/agents/claude.svg"):
@@ -211,6 +218,41 @@ def exercise(work):
             if self.path != "/"+nonce:
                 return self.send_error(404)
             body = self.rfile.read(min(int(self.headers["Content-Length"]), 256)).decode()
+            if mode in ("review","preferences") and body in ("stage-hold", "stage-release", "stage-only-A"):
+                a, b, c = eligible
+                if body == "stage-hold":
+                    busy.append(b.open("rb"))
+                if body == "stage-release":
+                    busy.pop().close()
+                if body == "stage-only-A":
+                    check(not os.path.lexists(a), "A did not move")
+                else:
+                    check(proof(a) == initial[a], "A changed early")
+                check(all(proof(p) == initial[p] for p in (b, c)), "B or C changed")
+                checked.append(body)
+            if mode in ("daily-changed","space-changed","shared-changed","reuse-changed") and body == "stage-tamper":
+                for original_file in evidence_files:
+                    check(digest(original_file) == controls[original_file], "evidence changed early")
+                    if mode in ("space-changed","shared-changed","reuse-changed"):
+                        # Corrupt only the backup, keeping the length and candidate untouched.
+                        with original_file.open("r+b") as f:
+                            f.seek(-1, os.SEEK_END)
+                            value = f.read(1)[0]
+                            f.seek(-1, os.SEEK_END)
+                            f.write(bytes([value ^ 1]))
+                    else:
+                        with original_file.open("ab") as f:
+                            f.write(b"changed")
+                    controls[original_file] = digest(original_file)
+                checked.append(body)
+            if mode=="build-changed" and body=="stage-inject":
+                check(cargo_fixture.proof(old)==initial_tree, "premature move")
+                (old/"debug/note.o").write_text("only copy")
+                checked.append(body)
+            if mode in ("resume","build-resume") and body == "stage-conflict":
+                check(old.read_bytes() == b"new file", "recovery overwrote new file")
+                old.rename(project / "protected-new-file")
+                checked.append(body)
             if mode == "recheck" and body == "stage-replace" and not checked:
                 previous = listeners.pop(0)
                 previous.stdin.close()
@@ -221,7 +263,7 @@ def exercise(work):
                 check(port == ports[0] and previous.pid != listeners[0].pid, "replacement failed")
                 verify_listeners(listeners, ports)
                 checked.append(body)
-            if mode in ("changed", "cache-changed") and body=="stage-change":
+            if mode in ("changed", "cache-changed", "partial") and body=="stage-change":
                 target = project / "tsconfig.tsbuildinfo" if mode == "cache-changed" else old
                 target.chmod(0o400)
                 checked.append(body)
@@ -230,7 +272,9 @@ def exercise(work):
                     verify_listeners(listeners, ports)
                     check(all(digest(p) == h for p, h in controls.items()), "control changed")
                     for p, sha in eligible.items():
-                        excluded = ((mode == "exclude" and p.name == "lab-0.9.0.dmg") or
+                        excluded = ((mode == "partial" and p == old) or
+                                    (mode == "auto" and p.suffix == ".dmg") or
+                                    (mode == "exclude" and p.name == "lab-0.9.0.dmg") or
                                     (mode == "category" and p.suffix == ".dmg"))
                         if body == "stage-executed" and not excluded:
                             check(not os.path.lexists(p), "selected path still present")
@@ -248,6 +292,7 @@ def exercise(work):
             self.send_response(200)
             self.end_headers()
 
+    print("Observer timeout multiplier", WAIT_FACTOR, flush=True)
     assets = {"/assets/"+p.name:p for p in (DIST/"assets").iterdir() if p.suffix in (".js",".css")}
     with ThreadingHTTPServer(("127.0.0.1",0), Endpoint) as server:
         threading.Thread(target=server.serve_forever,daemon=True).start()
@@ -258,8 +303,29 @@ def exercise(work):
             "--manifest-path","src-tauri/Cargo.toml"],env=build_env,cwd=ROOT,check=True)
         binary = Path(build_env.get("CARGO_TARGET_DIR",ROOT/"src-tauri/target"))/"release/custodian"
         stages=[("move","moved"),("conflict","blocked"),("restore","restored")]
-        if simple:
-            stages = [("recommend", "recovered"), ("exclude", "recovered")]
+        if review:
+            stages = [("review", "recovered")]
+        elif simple:
+            rounds = 5 if "--repeat" in sys.argv else 1
+            stages = [("auto", "recovered"), ("exclude", "recovered")] * rounds
+            stages += [("partial", "recovered"), ("preferences", "moved-A"), ("resume", "restored")]
+            builds = [("build","moved"), ("build-resume","restored"), ("build-changed","skipped")]
+            ordinary = [("daily","recovered"), ("daily-changed","skipped")]
+            space = [("space","recovered"), ("space-changed","skipped")]
+            shared = [("shared","recovered"), ("shared-changed","skipped")]
+            reuse = [("reuse","recovered"), ("reuse-changed","skipped")]
+            if "--reuse-only" in sys.argv:
+                stages = reuse
+            elif "--shared-only" in sys.argv:
+                stages = shared
+            elif "--space-only" in sys.argv:
+                stages = space
+            elif "--daily-only" in sys.argv:
+                stages = ordinary
+            elif "--build-only" in sys.argv:
+                stages = builds
+            else:
+                stages.extend(builds + ordinary + space + shared + reuse)
         elif recommend:
             stages = [("mixed", "recovered"), ("category", "recovered")]
             if "--mixed" not in sys.argv:
@@ -283,10 +349,78 @@ def exercise(work):
             checked = []
             # A restored item can receive a delayed metadata update. Separate
             # happy paths from the explicit stale-file regression below.
-            if index == 0 or mode in ("recommend", "exclude", "changed", *MIXED):
+            if index == 0 or mode in ("space","space-changed","shared","shared-changed","reuse","reuse-changed","daily","daily-changed","build", "build-changed", "auto", "partial", "preferences", "recommend", "exclude", "changed", *MIXED):
                 base = work / str(index)
-                env, project, release, old, eligible, controls, original = fixture(base, recommend, mode in MIXED)
-            if mode=="conflict":
+                env, project, release, old, eligible, controls, original = fixture(base, recommend, mode in MIXED or mode == "auto")
+            if mode in ("daily","daily-changed","space","space-changed","shared","shared-changed","reuse","reuse-changed"):
+                controls.update(eligible)
+                root = base / "Daily"
+                root.mkdir()
+                subprocess.run(["git","init","-q"], cwd=root, env=env, check=True)
+                key = str(uuid.uuid4())
+                record = base / "codex/sessions" / f"rollout-{key}.jsonl"
+                record.write_text(json.dumps(dict(type="session_meta",payload=dict(id=key,cwd=str(root))))+"\n")
+                if mode.startswith("reuse"):
+                    generated,evidence_files = reuse_fixture.reuse(base,env)
+                    allocated = sum(p.stat().st_blocks*512 for p in generated)
+                    print("reuse logical/allocated", sum(p.stat().st_size for p in generated), allocated, flush=True)
+                    for directory in ("Rust","Yarn","Pnpm",".yarn","Library/pnpm/store","codex"):
+                        controls.update({p:digest(p) for p in (base/directory).rglob("*") if p.is_file() and ".git" not in p.parts and p not in generated})
+                elif mode.startswith("shared"):
+                    generated,evidence_files = shared_fixture.shared(base,env)
+                    allocated = sum(p.stat().st_blocks*512 for p in generated)
+                    check(allocated>=4*1024*1024,"small shared sample")
+                    for directory in (base/".npm", base/"0",base/"1", base/"codex"):
+                        controls.update({p:digest(p) for p in directory.rglob("*") if p.is_file() and ".git" not in p.parts and p not in generated})
+                elif mode.startswith("space"):
+                    generated, evidence_files = space_fixture.large(root,env,base)
+                    allocated = sum(p.stat().st_blocks*512 for p in generated)
+                    check(allocated>=32*1024*1024, "small sample")
+                    print("space logical/allocated", sum(p.stat().st_size for p in generated), allocated, flush=True)
+                else:
+                    generated = automatic_fixture.daily(root,env,base)
+                    evidence_files = [generated[0].with_suffix(".rlib"), root/"package-lock.json", root/"sample.ts", root/"sample.js"]
+                eligible = {p:digest(p) for p in generated}
+                initial_files = {p:(p.stat().st_dev,p.stat().st_ino) for p in generated}
+                controls[record] = digest(record)
+                controls.update({p:digest(p) for p in root.rglob("*") if p.is_file() and ".git" not in p.parts and p not in eligible})
+            if mode in ("build","build-changed"):
+                controls.update(eligible)
+                cargo_fixture.seed(project)
+                old = cargo_fixture.build(binary,env,project)
+                cargo_fixture.settle(old)
+                initial_tree = cargo_fixture.proof(old)
+                eligible = {old:None}
+                controls.update({p:digest(p) for p in [project/f for f in (".gitignore","Cargo.toml","Cargo.lock","src/lib.rs")]})
+            if mode == "build-resume":
+                check(not os.path.lexists(old),"build was not moved")
+                source = project/"src/lib.rs"
+                source.write_text("pub fn changed() {}")
+                controls[source] = digest(source)
+                old.write_bytes(b"new file")
+            if mode in ("review", "preferences"):
+                def proof(p):
+                    stat = p.stat()
+                    return f"{stat.st_dev}:{stat.st_ino}:{digest(p).hex()}"
+                controls.update(eligible)
+                eligible, busy = {}, []
+                for i, name in enumerate("ABC", 2):
+                    root = base / name / "Example"
+                    root.mkdir(parents=True)
+                    subprocess.run(["git", "init", "-q"], cwd=root, env=env, check=True)
+                    ignore = root / ".gitignore"
+                    ignore.write_text("*.tsbuildinfo\ndist/\nnode_modules/\n")
+                    cache, keep = build_cache(root, env, i)
+                    key = str(uuid.uuid4())
+                    record = base / "codex/sessions" / f"rollout-{key}.jsonl"
+                    record.write_text(json.dumps(dict(type="session_meta", payload=dict(id=key, cwd=str(root))))+"\n")
+                    controls.update({p: digest(p) for p in [ignore, record, *keep]})
+                    eligible[cache] = digest(cache)
+                initial = {p: proof(p) for p in eligible}
+            if mode=="resume":
+                old = next(iter(eligible))
+                check(not os.path.lexists(old), "expected A absent")
+            if mode in ("conflict", "resume"):
                 old.write_bytes(b"new file")
             if mode=="cancel":
                 with (release/"lab-0.2.0.dmg").open("xb") as large:
@@ -294,7 +428,7 @@ def exercise(work):
                     large.write(old.read_bytes()[-512:])
             # Keep a genuine second compiler cache open for the whole scan,
             # confirmation and restore. It must never be actionable.
-            held = (base / "second/Example/tsconfig.tsbuildinfo").open("rb") if mode in MIXED else None
+            held = (base / "second/Example/tsconfig.tsbuildinfo").open("rb") if mode in MIXED or mode == "auto" else None
             proc = None
             listeners, ports = [], []
             try:
@@ -303,18 +437,50 @@ def exercise(work):
                     verify_listeners(listeners, ports)
                 start=time.monotonic()
                 proc=subprocess.Popen([binary],cwd=base,env=env)
-                while not result and proc.poll() is None and time.monotonic()-start<50:
+                while not result and proc.poll() is None and time.monotonic()-start<50*WAIT_FACTOR:
                     time.sleep(.05)
                 if result!=[expected]:
-                    print('target',old.exists(),'original',old.exists() and digest(old)==original)
+                    print('target',old.exists(),'original',old.is_file() and digest(old)==original)
                 check(result==[expected], f"{mode} result {result}, exit {proc.poll()}")
                 verify_listeners(listeners, ports)
                 check(all(digest(p)==h for p,h in controls.items()),"control changed")
+                if mode in ("daily","daily-changed","space","space-changed","shared","shared-changed","reuse","reuse-changed"):
+                    if mode.startswith(("space","shared","reuse")):
+                        locations=[p/"Library/Application Support"/identifier/"runs"/env["CUSTODIAN_RUN_ID"] for p in [base,Path.home()]]
+                        db=next(p for p in locations if (p/"custodian.sqlite3").is_file())
+                        with sqlite3.connect((db/"custodian.sqlite3").as_uri()+"?mode=ro",uri=True) as conn:
+                            rows = conn.execute("select state,receipt from project_actions").fetchall()
+                        expected_state = "restored" if mode in ("space","shared","reuse") else "skipped"
+                        check(len(rows)==len(eligible) and all(state==expected_state for state,_ in rows),"unexpected large file receipts")
+                        receipts = [json.loads(r) for _,r in rows]
+                        check({r["path"] for r in receipts}=={str(p) for p in eligible},"receipt paths")
+                        check(sum(r["bytes"] for r in receipts)==allocated,"receipt bytes")
+                        if mode in ("space","shared","reuse"):
+                            print(mode,"total moved, volume delta (unattributed)", allocated,
+                                  sum(r["recycleReceipt"]["freeDelta"] for r in receipts), flush=True)
+                    check(checked == (["stage-tamper"] if mode.endswith("-changed") else ["stage-before","stage-executed"]), "missing daily checkpoint")
+                    check(all(digest(p)==h and (p.stat().st_dev,p.stat().st_ino)==initial_files[p] for p,h in eligible.items()), "unexpected move or incorrect restoration")
+                if mode=="build-changed":
+                    check(checked==["stage-inject"] and (old/"debug/note.o").read_text()=="only copy","new note lost")
+                    check([r for r in cargo_fixture.proof(old) if r[0]!="debug/note.o"]==initial_tree,"original build lost")
+                if mode=="build-resume":
+                    check(checked==["stage-conflict"] and (project/"protected-new-file").read_bytes()==b"new file","conflict lost")
+                    check(cargo_fixture.proof(old)==initial_tree,"build identity or digest changed")
+                if mode == "resume":
+                    check(checked == ["stage-conflict"], "conflict was not detected")
+                    check((project / "protected-new-file").read_bytes() == b"new file", "conflict lost")
+                    check(all(proof(p) == initial[p] for p in eligible), "identity or digest changed")
+                if mode in ("review", "preferences"):
+                    check(checked == ["stage-hold", "stage-release", "stage-only-A"], "missing checkpoint")
+                    if review:
+                        check(all(proof(p) == initial[p] for p in eligible), "identity or digest changed")
                 if mode=="recheck":
                     check(checked==["stage-replace"], "missing replacement")
                     check(all(digest(p)==h for p,h in eligible.items()), "unexpected move on rescan")
-                if mode in ("recommend", "exclude", "mixed", "category"):
+                if mode in ("auto", "partial", "recommend", "exclude", "mixed", "category"):
                     checkpoints = ["stage-cancelled"] if mode == "exclude" else []
+                    if mode == "partial":
+                        checkpoints.append("stage-change")
                     check(checked == checkpoints + ["stage-before", "stage-executed"], "missing checks")
                     check(all(digest(p) == h for p, h in eligible.items()), "restored digest mismatch")
                 if mode in ("changed", "cache-changed"):
@@ -376,6 +542,9 @@ def exercise(work):
                         "cpu% final",readings[-1][1],flush=True)
                 print("PASS",mode,"elapsed",round(time.monotonic()-start,2),"controls",len(controls),flush=True)
             finally:
+                if mode in ("review", "preferences"):
+                    for stream in busy:
+                        stream.close()
                 if held:
                     held.close()
                 for child in listeners:

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import { api, demo, scopeOf, type Item, type Plan, type ProjectReceipt, type ScanProgress, type Snapshot, type Workspace } from './api'
-import { bytes, diskUsage, project } from '../workspace-model'
+import { bytes, diskUsage, project, projectIdentity } from '../workspace-model'
 import { setSound, sfx, useSound } from './sound'
+import { Preferences, exactPreview, fullPath, reconcile, restoreOne, scopeKey } from './review'
 import './simple.css'
 import './design.css'
 
@@ -9,12 +10,11 @@ type Page = 'smart' | 'clean' | 'projects' | 'guard'
 type Phase = 'home' | 'scanning' | 'result' | 'done'
 
 const GROUPS = [
-  { key: 'build', name: '构建产物', icon: 'i-box', tone: 'mint', kinds: ['构建产物'], desc: '由构建工具生成，代码不受影响。下次构建会自动重新生成。', short: 'Cargo target、.next 等可重新生成的文件' },
-  { key: 'deps', name: '依赖目录', icon: 'i-pkg', tone: 'amber', kinds: ['依赖目录'], desc: 'npm 安装的 node_modules，锁文件已提交且与安装内容一致、超过 7 天未用。移入废纸篓，需要时 npm ci 重装（要联网）。', short: '可由锁文件重新安装的 node_modules' },
+  { key: 'cache', name: '编译缓存', icon: 'i-box', tone: 'mint', kinds: ['编译缓存', '构建产物'], desc: '已核对缓存来源。下次编译或安装依赖可能稍慢。', short: '下次编译或安装依赖时重建' },
   { key: 'tree', name: '闲置工作树', icon: 'i-branch', tone: 'cyan', kinds: ['闲置工作树'], desc: 'Agent 创建、超过 7 天未用、没有改动且提交都已推送。由你勾选。', short: '超过 7 天未用、没有未提交改动的 Agent 副本' },
-  { key: 'old', name: '旧安装包与缓存', icon: 'i-pkg', tone: 'amber', kinds: ['旧安装包', '编译缓存'], desc: '已被新版本取代的安装包和可重新创建的编译缓存。', short: '已被新版本取代的安装包、编译缓存' },
+  { key: 'old', name: '旧安装包', icon: 'i-pkg', tone: 'amber', kinds: ['旧版发布包'], desc: '已找到当前版本。旧包可能是唯一副本，请确认不再需要后再勾选。', short: '可能是唯一副本，需要你确认' },
 ] as const
-const groupOf = (i: Item) => GROUPS.find((g) => (g.kinds as readonly string[]).includes(i.kind)) ?? GROUPS.find((g) => g.key === 'old')!
+const scopeStorage = 'custodian.simple.sources'
 const key = 'custodian.onboarded'
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 
@@ -116,6 +116,7 @@ function Shell({ phase, children }: { phase: string; children: ReactNode }) {
       <div className="aurora" aria-hidden="true"><i /><i /><i /></div>
       <div className="grain" aria-hidden="true" />
       <div className="drag" data-tauri-drag-region />
+      {demo && <div className="toast on" style={{top:8,bottom:"auto",padding:"3px 10px"}} role="status">演示模式 · 合成数据</div>}
       {children}
     </div>
   )
@@ -134,9 +135,9 @@ function Onboarding({ sources, scope, setScope, done }: { sources: { name: strin
             <Agent name="Codex" size={64} ring />
           </div>
           <h1>让 AI 开发不再吃掉你的磁盘</h1>
-          <p className="sub">Codex、Claude Code 会留下大量构建产物、旧工作树和缓存。Custodian 帮你找出来，一键清理。</p>
+          <p className="sub">Codex、Claude Code 会留下大量构建产物、旧工作树和缓存。扫描后先看建议，由你确认清理。</p>
           <div className="safe">
-            <div><b>只移入废纸篓</b>随时可恢复</div>
+            <div><b>只移入废纸篓</b>清空前可尝试恢复</div>
             <div><b>先看再清</b>每一项都能核对</div>
             <div><b>不碰源码</b>会话历史默认保留</div>
           </div>
@@ -166,8 +167,8 @@ function Onboarding({ sources, scope, setScope, done }: { sources: { name: strin
         <div className="slide on">
           <div className="logo big"><svg className="draw" viewBox="0 0 24 24" fill="none" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 5 5 9-10" /></svg></div>
           <h1>准备就绪</h1>
-          <p className="sub">点一下「扫描」，你会看到可以释放多少空间。在你确认之前，不会移动任何文件。</p>
-          <p className="hint" style={{ maxWidth: 420, lineHeight: 1.6 }}>首次读取项目文件夹时，macOS 可能请求访问「桌面」「文稿」等位置。选择「允许」即可，只需这一次。</p>
+          <p className="sub">点一下「扫描」，查看整理建议和占用。在你确认之前，不会移动任何文件。</p>
+          <p className="hint" style={{ maxWidth: 420, lineHeight: 1.6 }}>系统可能请求访问部分文件夹。拒绝后，未检查的内容会保留。</p>
           <div className="acts"><button className="cta" data-sfx onClick={() => { sfx.found(); done() }}>开始使用</button></div>
         </div>
       )}
@@ -195,7 +196,7 @@ function Scanning({ progress, stop, stopping }: { progress?: ScanProgress; stop:
           <span style={{ '--r': '180deg' } as CSSProperties}><Agent name="Codex" size={34} ring /></span>
         </div>
         <svg viewBox="0 0 100 100"><circle className="t" cx="50" cy="50" r="44" /><circle className="p" cx="50" cy="50" r="44" strokeDasharray="276.46" strokeDashoffset={276.46 * (1 - pct / 100)} /></svg>
-        <div className="in"><b>{progress?.bytes ? bytes(found) : '—'}</b><span>已发现可清理</span></div>
+        <div className="in"><b>{progress?.bytes ? bytes(found) : '—'}</b><span>已检查</span></div>
       </div>
       <div className="log" role="status">{log}</div>
       <button className="ghost" style={{ marginTop: 20 }} onClick={stop} disabled={stopping}>停止</button>
@@ -214,13 +215,17 @@ export function App() {
   const [snap, setSnap] = useState<Snapshot>()
   const [page, setPage] = useState<Page>('smart')
   const [phase, setPhase] = useState<Phase>('home')
-  const [cat, setCat] = useState<string>('build')
+  const [cat, setCat] = useState<string>('cache')
   const [scope, setScope] = useState<string[]>([])
   const [progress, setProgress] = useState<ScanProgress>()
   const [stopping, setStopping] = useState(false)
   const [error, setError] = useState('')
   const [chosen, setChosen] = useState<Set<string>>(new Set())
   const [receipts, setReceipts] = useState<ProjectReceipt[]>([])
+  const preferences = useRef(new Preferences())
+  const [plan, setPlan] = useState<Plan>()
+  const [history, setHistory] = useState<ProjectReceipt[]>([])
+  const [historyError, setHistoryError] = useState('')
   const [busy, setBusy] = useState(false)
   const [toast, setToast] = useState('')
   const sound = useSound()
@@ -236,11 +241,21 @@ export function App() {
     setToast(t)
     window.setTimeout(() => setToast(''), 2600)
   }
-  function adopt(w: Workspace) {
-    setWs(w)
-    // Only items marked suggested start selected. Opt-in items stay the user's call.
-    setChosen(new Set((w.recommendations?.items ?? []).filter((i) => i.selectable && i.suggested !== false).map((i) => i.id)))
+  function navigate(next: Page) {
+    if (lock.current || plan) return
+    setPage(next)
   }
+
+  useEffect(() => {
+    if (page !== 'projects') return
+    let active = true
+    setHistoryError('')
+    setHistory([])
+    api.history().then(rows => { if (active) setHistory(rows) },
+      e => { if (active) setHistoryError(String(e)) })
+    return () => { active = false }
+  }, [page])
+
   // The tray popover hands off here through shared storage.
   useEffect(() => {
     const take = () => {
@@ -248,25 +263,28 @@ export function App() {
       if (!v) return
       localStorage.removeItem('custodian.goto')
       const p = v.split(':')[0] as Page
-      if (p === 'projects' || p === 'guard' || p === 'smart') { setPage(p); if (p === 'smart') setPhase((x) => (x === 'scanning' || x === 'result' || x === 'done' ? x : 'home')) }
+      if (p === 'projects' || p === 'guard' || p === 'smart') navigate(p)
     }
     take()
     window.addEventListener('storage', take)
     window.addEventListener('focus', take)
     return () => { window.removeEventListener('storage', take); window.removeEventListener('focus', take) }
-  }, [])
+  }, [plan])
   useEffect(() => {
     api.load().then((w) => {
       setWs(w)
       const names = scopeOf(w)
-      setScope(w.scans[0]?.scope.filter((n) => names.includes(n)) ?? names)
+      const stored = localStorage.getItem(scopeStorage)
+      let saved: unknown
+      try { saved = stored === null ? w.scans[0]?.scope ?? names : JSON.parse(stored) } catch { saved = [] }
+      setScope(Array.isArray(saved) ? names.filter(n => saved.includes(n)) : [])
       if (w.scans.length) setOnboarded(true)
     }, (e) => setError(String(e)))
     api.snapshot().then(setSnap, () => undefined)
   }, [])
 
   async function startScan() {
-    if (lock.current) return
+    if (lock.current || plan || !scope.length) return
     lock.current = true
     stopped.current = false
     setError('')
@@ -277,20 +295,26 @@ export function App() {
     sfx.start()
     scanId.current = crypto.randomUUID()
     try {
-      const w = await api.scan(scope.length ? scope : scopeOf(ws), scanId.current, (p) => {
+      const w = await api.scan(scope, scanId.current, (p) => {
         setProgress((prev) => ({ ...prev, ...p }))
         sfx.tick(p.stage === 'sessions' ? 0.1 : p.stage === 'processes' ? 0.4 : Math.min(1, 0.5 + (p.checked ?? 0) / 20))
       })
       if (stopped.current) {
         setPhase('home')
         flash('已停止扫描，没有移动任何文件。')
-      } else if (w.recommendationError) {
-        adopt(w)
-        setPhase('home')
-        setError(w.recommendationError)
-        sfx.error()
       } else {
-        adopt(w)
+        setWs(w)
+        if (w.recommendationError) throw new Error(w.recommendationError)
+        if (!w.scans[0] || scopeKey(w.scans[0].scope) !== scopeKey(scope)) throw new Error('扫描范围不一致，请重新扫描。')
+        if (!w.recommendations && snap?.platform === 'windows') {
+          setPhase('home')
+          setPage('projects')
+          flash('Windows 预览版仅查看项目占用，尚未开放清理。')
+          return
+        }
+        if (!w.recommendations) throw new Error('扫描已完成。此平台目前只支持查看项目，尚未开放清理。')
+        setChosen(preferences.current.adopt(scope, w.recommendations))
+        setCat('cache')
         setPhase('result')
         sfx.found()
       }
@@ -305,71 +329,166 @@ export function App() {
   async function stopScan() {
     stopped.current = true
     setStopping(true)
-    try { await api.stop(scanId.current) } catch (e) { setError(String(e)); stopped.current = false; setStopping(false) }
+    try { await api.stop(scanId.current) } catch (e) { setError(String(e)); setStopping(false) }
   }
 
   const sel = useMemo(() => items.filter((i) => chosen.has(i.id)), [items, chosen])
   const selBytes = sel.reduce((n, i) => n + i.bytes, 0)
   const groups = GROUPS.map((g) => {
-    const rows = items.filter((i) => groupOf(i).key === g.key)
+    const rows = items.filter((i) => (g.kinds as readonly string[]).includes(i.kind))
     const picked = rows.filter((r) => chosen.has(r.id))
     return { ...g, rows, picked, total: rows.reduce((n, r) => n + r.bytes, 0), pickedBytes: picked.reduce((n, r) => n + r.bytes, 0) }
   }).filter((g) => g.rows.length)
 
-  function flip(id: string) {
-    sfx.select(!chosen.has(id))
-    setChosen((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n })
+  const retained = [...(rec?.retained ?? []), ...(rec?.observed ?? [])]
+  const warnings = rec?.warnings ?? []
+
+  function pick(rows: Item[], on: boolean) {
+    if (lock.current || plan) return
+    const ids = new Set(chosen)
+    for (const row of rows) on ? ids.add(row.id) : ids.delete(row.id)
+    sfx.select(on)
+    setChosen(preferences.current.remember(ids))
+    setError('')
   }
-  async function run() {
-    if (busy || !rec || !sel.length) return
+
+  async function preview() {
+    if (lock.current || plan || !rec || !sel.length) return
+    lock.current = true
     setBusy(true)
     setError('')
     try {
-      const plan: Plan = await api.preview(rec.id, sel.map((i) => i.id))
-      // The preview must describe exactly what the person picked.
-      const same = plan.id && plan.items.length === sel.length && plan.bytes === selBytes &&
-        plan.items.every((p) => sel.some((s) => s.id === p.id && s.path === p.path && s.root === p.root && s.bytes === p.bytes))
-      if (!same) throw new Error('核对结果与所选文件不一致，请重新扫描')
-      sfx.clean()
-      const r = await api.execute(plan.id, sel)
-      setReceipts(r)
-      setPhase('done')
-      setPage('smart')
-      if (r.length !== sel.length) setError('部分结果未知，请在「项目」中查看清理记录。')
+      const next = await api.preview(rec.id, sel.map(i => i.id))
+      if (!exactPreview(next, sel)) {
+        await api.cancelPreview(next.id)
+        throw new Error('核对结果与所选文件不一致，请重新扫描。')
+      }
+      setPlan(next)
     } catch (e) {
       sfx.error()
-      setError(String(e) + '。没有确认到文件被移动，请重新扫描。')
+      setError(String(e))
     } finally {
+      lock.current = false
       setBusy(false)
     }
   }
-  const movable = receipts.filter((r) => r.canRestore)
-  const movedBytes = movable.reduce((n, r) => n + r.bytes, 0)
-  async function undo() {
+
+  async function back() {
+    if (lock.current || !plan) return
+    lock.current = true
     setBusy(true)
+    try {
+      await api.cancelPreview(plan.id)
+    } catch (e) {
+      setError('取消核对失败，请重新扫描。' + String(e))
+    } finally {
+      setPlan(undefined)
+      lock.current = false
+      setBusy(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!plan) return
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') void back() }
+    window.addEventListener('keydown', escape)
+    return () => window.removeEventListener('keydown', escape)
+  }, [plan])
+
+  async function execute() {
+    if (lock.current || !plan || !exactPreview(plan, sel)) return
+    lock.current = true
+    setBusy(true)
+    setError('')
+    sfx.clean()
+    try {
+      const rows = await api.execute(plan.id, sel)
+      setReceipts(reconcile(sel, rows))
+      if (rows.length !== sel.length) setError('回执数量与选择不符，请核对清理记录。')
+    } catch (e) {
+      sfx.error()
+      setReceipts(reconcile(sel, []))
+      setError(String(e) + '。请先核对项目中的清理记录，不要重复执行。')
+    } finally {
+      setPlan(undefined)
+      setPhase('done')
+      setPage('smart')
+      lock.current = false
+      setBusy(false)
+    }
+  }
+
+  const movable = receipts.filter(r => r.canRestore && r.status === '已移入废纸篓')
+  const movedBytes = movable.reduce((n, r) => n + r.bytes, 0)
+  const skipped = receipts.filter(r => r.status === '已跳过').length
+  const restored = receipts.filter(r => r.status === '已恢复').length
+  const unknown = receipts.length - movable.length - skipped - restored
+
+  async function undo(rows: ProjectReceipt[], fromHistory = false) {
+    if (lock.current || plan || !rows.length) return
+    lock.current = true
+    setBusy(true)
+    setError('')
     sfx.undo()
     let failed = 0
-    for (const r of movable) {
-      try { await api.restore(r.id) } catch { failed++ }
+    const update = fromHistory ? setHistory : setReceipts
+    try {
+      for (const row of rows) {
+        try {
+          const next = await restoreOne(row, api.restore)
+          update(all => all.map(r => r.id === row.id ? next : r))
+          if (next.status !== '已恢复') failed++
+        } catch (e) {
+          failed++
+          update(all => all.map(r => r.id === row.id ? {...r, reason:String(e)} : r))
+        }
+      }
+      if (fromHistory) {
+        // Invalidate any open review after changing the filesystem.
+        if (phase === 'result') finish()
+        try {
+          const latest = await api.history()
+          setReceipts(batch => batch.map(r => latest.find(x => x.id === r.id) ?? r))
+        } catch (e) { setHistoryError(String(e)) }
+      }
+      if (failed) {
+        setError(failed + ' 项未能恢复，请查看逐项结果。')
+        sfx.error()
+      } else {
+        flash('已恢复 ' + rows.length + ' 项')
+        if (!fromHistory && rows.length === movable.length && !skipped && !unknown) finish()
+      }
+    } finally {
+      lock.current = false
+      setBusy(false)
     }
-    setBusy(false)
-    if (failed) { setError(failed + ' 项未能恢复，原路径可能已被占用。'); sfx.error(); return }
-    flash('已恢复全部 ' + movable.length + ' 项')
-    finish()
   }
+
   function finish() {
-    // The inventory is stale once files moved, so start from a fresh scan.
-    setWs((w) => w && { ...w, recommendations: undefined })
+    setWs(w => w && { ...w, recommendations: undefined })
     setReceipts([])
     setPhase('home')
     setError('')
   }
 
+  function receiptList(rows: ProjectReceipt[], past = false) {
+    return rows.map(r => (
+      <div className="item" key={r.id}>
+        <div className="m">
+          <b style={{whiteSpace:'normal',overflowWrap:'anywhere'}}>{r.status} · {r.path}</b>
+          <span style={{whiteSpace:'normal'}}>{new Date(r.at).toLocaleString()} · {bytes(r.bytes)} · {r.reason}</span>
+        </div>
+        {r.canRestore && r.status === '已移入废纸篓' &&
+          <button className="ghost" disabled={busy} onClick={() => undo([r], past)}>恢复</button>}
+      </div>
+    ))
+  }
+
   const projects = useMemo(() => {
-    const map = new Map<string, { name: string; sources: Set<string>; size: number }>()
+    const map = new Map<string, { id: string; name: string; root?: string; sources: Set<string>; size: number }>()
     for (const r of scan0?.rows ?? []) {
-      const n = project(r)
-      const e = map.get(n) ?? { name: n, sources: new Set<string>(), size: 0 }
+      const n = projectIdentity(r)
+      const e = map.get(n) ?? { id:n, name:project(r), root:r.projectPath || r.cwd, sources: new Set<string>(), size: 0 }
       e.sources.add(r.source)
       e.size += diskUsage(r)
       map.set(n, e)
@@ -379,7 +498,7 @@ export function App() {
 
   // An empty inventory has nothing to review, so the review page stays closed.
   const canClean = !!rec && items.length > 0 && phase === 'result'
-  const total = useCountUp(rec?.bytes ?? 0, 1100)
+  const total = useCountUp(selBytes, 1100)
   const freed = useCountUp(phase === 'done' ? movedBytes : 0, 1300)
   const agents = ws?.sources.filter((s) => scopeOf(ws).includes(s.name)) ?? []
   const tint = !onboarded ? 'intro' : page !== 'smart' ? 'home' : phase === 'home' ? 'home' : phase === 'scanning' ? 'scan' : phase
@@ -387,7 +506,7 @@ export function App() {
   if (!onboarded)
     return (
       <Shell phase="intro">
-        <Onboarding sources={agents} scope={scope} setScope={setScope} done={() => { localStorage.setItem(key, '1'); setOnboarded(true) }} />
+        <Onboarding sources={agents} scope={scope} setScope={setScope} done={() => { localStorage.setItem(key, '1'); localStorage.setItem(scopeStorage, JSON.stringify(scope)); setOnboarded(true) }} />
       </Shell>
     )
 
@@ -401,8 +520,8 @@ export function App() {
     <Shell phase={tint}>
       <aside>
         {navs.map(([p, label, icon, tone, enabled]) => (
-          <button key={p} className={'nav' + (page === p ? ' on' : '')} data-tip={label} aria-label={label} aria-current={page === p} disabled={!enabled}
-            onClick={() => setPage(p)}>
+          <button key={p} className={'nav' + (page === p ? ' on' : '')} data-tip={label} aria-label={label} aria-current={page === p} disabled={!enabled || busy || !!plan || phase === 'scanning'}
+            onClick={() => navigate(p)}>
             <Gi id={icon} tone={tone} />
             {p === 'clean' && canClean && selBytes > 0 && <span className="n" aria-label={'可清理 ' + bytes(selBytes)} />}
           </button>
@@ -410,7 +529,7 @@ export function App() {
         <div className="sp" />
         <div className="agents" aria-label="已授权的 Agent">
           {agents.map((s) => (
-            <button key={s.name} className={'ag' + (scope.includes(s.name) ? ' live' : '')} data-tip={s.name + (scope.includes(s.name) ? ' · 已检查' : ' · 未启用')} onClick={() => setPage('guard')}>
+            <button key={s.name} className={'ag' + (scope.includes(s.name) ? ' live' : '')} data-tip={s.name + (scope.includes(s.name) ? ' · 已启用' : ' · 未启用')} disabled={!!plan || busy || phase === 'scanning'} onClick={() => navigate('guard')}>
               <Agent name={s.name} size={34} />
             </button>
           ))}
@@ -424,23 +543,50 @@ export function App() {
           <section className="view center on" data-testid="home">
             <h1>{scan0 ? '再扫描一次？' : '欢迎使用'}</h1>
             <p className="sub">{scan0 ? '上次扫描：' + new Date(scan0.at).toLocaleString('zh-CN', { hour12: false }) : '让我们看看有多少空间可以找回。'}</p>
-            <div className="orb"><span className="spin" /><button data-sfx onClick={startScan}>扫描</button></div>
+            <div className="orb"><span className="spin" /><button data-sfx disabled={!scope.length} onClick={startScan}>扫描</button></div>
             <div className="chips">
               {agents.map((s) => (
                 <span key={s.name} className={'chip' + (scope.includes(s.name) ? '' : ' off')}><Agent name={s.name} size={20} />{s.name}</span>
               ))}
             </div>
-            <p className="hint">只检查已勾选来源留下的文件</p>
+            <p className="hint">{scope.length ? '只检查已勾选来源留下的文件' : '请在守护中选择检查范围'}</p>
             {error && <div className="err" role="alert">{error}</div>}
           </section>
         )}
         {page === 'smart' && phase === 'scanning' && <Scanning progress={progress} stop={stopScan} stopping={stopping} />}
-        {page === 'smart' && phase === 'result' && (
+        {plan && (
+          <section className="view on" data-testid="confirm">
+            <button className="back" onClick={back} disabled={busy}>返回修改</button>
+            <h1>确认清理</h1>
+            <p className="sub">仅移动下列文件。正在使用或已经变化的项目会跳过。</p>
+            <div className="panel" style={{marginTop:18}}>
+              {[...new Set(plan.items.map(i => i.project || i.root))].map(root => (
+                <div key={root}>
+                  <header style={{overflowWrap:'anywhere'}}>{root}</header>
+                  {plan.items.filter(i => (i.project || i.root) === root).map(i => (
+                    <div key={i.id} className="item">
+                      <div className="m">
+                        <b style={{whiteSpace:'normal', overflowWrap:'anywhere'}}>{fullPath(i)}</b>
+                        <span style={{whiteSpace:'normal'}}>{i.reason}</span>
+                      </div>
+                      <em>{bytes(i.bytes)}</em>
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+            <div className="foot">
+              <div className="sum">{sel.length} 项 · <b>{bytes(plan.bytes)}</b> · 移动后仍占用磁盘空间</div>
+              <button className="cta" data-sfx disabled={busy} onClick={execute}>{busy ? '正在移动…' : '移入废纸篓'}</button>
+            </div>
+          </section>
+        )}
+        {!plan && page === 'smart' && phase === 'result' && (
           <section className="view on" data-testid="result">
             {items.length ? (
               <>
-                <h1>发现 <span className="grad">{bytes(total)}</span> 可以整理</h1>
-                <p className="sub">已为你勾选安全的项目。点开卡片可以逐项查看。</p>
+                <h1>{sel.length ? <>已选 <span className="grad">{bytes(total)}</span></> : '请选择要整理的文件'}</h1>
+                <p className="sub">已选 {sel.length} 项，共 {items.length} 项候选。点开卡片查看依据。</p>
                 <div className={'cards n' + groups.length}>
                   {groups.map((g, i) => (
                     <button key={g.key} className="card" style={{ '--i': i } as CSSProperties} onMouseMove={track} onMouseLeave={untrack} onClick={() => { setCat(g.key); setPage('clean') }}>
@@ -451,21 +597,28 @@ export function App() {
                     </button>
                   ))}
                 </div>
-                {error && <div className="err" role="alert">{error}</div>}
                 <div className="runbar">
                   <button className="ghost" onClick={() => { setCat(groups[0].key); setPage('clean') }}>全部查看</button>
-                  <button className="runbtn" data-sfx disabled={!sel.length || busy} onClick={run}>{busy ? '处理中' : '清理'}<small>{bytes(selBytes)}</small></button>
-                  <span style={{ width: 84 }} />
+                  <button className="runbtn" data-sfx disabled={!sel.length || busy} onClick={preview}>{busy ? '核对中' : '核对清单'}<small>{bytes(selBytes)}</small></button>
+                  <button className="ghost" disabled={busy} onClick={startScan}>重新扫描</button>
                 </div>
               </>
             ) : (
               <div className="center" style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
                 <div className="logo big"><svg className="draw" viewBox="0 0 24 24" fill="none" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 5 5 9-10" /></svg></div>
-                <h1>很干净</h1>
-                <p className="sub">没有发现可以安全清理的文件。{rec?.protected ? '已保留 ' + rec.protected + ' 项仍在使用的内容。' : ''}</p>
+                <h1>{warnings.length ? '部分内容未检查' : '没有可选项'}</h1>
+                <p className="sub">本次核实的范围内没有需要处理的文件。</p>
                 <button className="cta" style={{ marginTop: 20 }} onClick={() => setPhase('home')}>完成</button>
               </div>
             )}
+            {warnings.map(w => <p className="hint" key={w}>{w}</p>)}
+            {!!retained.length && <details className="note">
+              <summary>已保留 {retained.length} 项 · 查看原因</summary>
+              {retained.map((r,i) => <p key={i} style={{overflowWrap:'anywhere'}}>
+                {r.kind} · {r.location ?? (r.path ? fullPath({root:r.root,path:r.path}) : r.root)} {r.name} {r.ports?.join(', ')} · {r.reason}
+              </p>)}
+            </details>}
+            {error && <div className="err" role="alert">{error}</div>}
           </section>
         )}
         {page === 'smart' && phase === 'done' && (
@@ -474,19 +627,23 @@ export function App() {
               <div className="sparks" aria-hidden="true">{SPARKS.map((s, i) => <i key={i} style={s} />)}</div>
               <svg className="draw" viewBox="0 0 24 24" fill="none" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 5 5 9-10" /></svg>
             </div>
-            <h1>{movable.length ? <>已移入废纸篓 <span className="grad">{bytes(freed)}</span></> : '没有移动文件'}</h1>
-            <p className="sub">{movable.length ? '清空废纸篓后，磁盘空间才会真正回到你手里。在那之前可以随时恢复。' : '没有确认到已移动的文件。'}</p>
-            <div className="stats"><div><b>{movable.length}</b><span>已整理项目</span></div><div><b>0</b><span>源码被改动</span></div><div><b>可恢复</b><span>在废纸篓中</span></div></div>
+            <h1>{movable.length ? <>已移入废纸篓 <span className="grad">{bytes(freed)}</span></> : unknown ? '部分结果待核实' : restored ? '已恢复' : '没有移动文件'}</h1>
+            <p className="sub">移动量不等于释放空间。清空前可在「项目」查看记录和恢复。</p>
+            <div className="stats"><div><b>{movable.length}</b><span>可恢复</span></div><div><b>{skipped}</b><span>已跳过</span></div><div><b>{unknown}</b><span>待核实</span></div></div>
             <div style={{ display: 'flex', gap: 10 }}>
-              <button className="cta" onClick={finish}>完成</button>
-              {movable.length > 0 && <button className="ghost" data-sfx disabled={busy} onClick={undo}>撤销</button>}
+              <button className="cta" disabled={busy} onClick={finish}>完成</button>
+              {movable.length > 0 && <button className="ghost" data-sfx disabled={busy} onClick={() => undo(movable)}>撤销</button>}
             </div>
+            <details className="note" open={!!(skipped || unknown || error)}>
+              <summary>查看明细 · {receipts.length} 项</summary>
+              {receiptList(receipts)}
+            </details>
             {error && <div className="err" role="alert">{error}</div>}
           </section>
         )}
-        {page === 'clean' && rec && (
+        {!plan && page === 'clean' && rec && (
           <section className="view on" data-testid="review">
-            <button className="back" onClick={() => setPage('smart')}><Icon id="i-chev" size={16} />返回概览</button>
+            <button className="back" disabled={busy} onClick={() => setPage('smart')}><Icon id="i-chev" size={16} />返回概览</button>
             <h1>空间清理</h1>
             <div className="pane">
               <div className="list">
@@ -501,13 +658,16 @@ export function App() {
               <div className="panel">
                 {groups.filter((g) => g.key === (groups.some((x) => x.key === cat) ? cat : groups[0].key)).map((g) => (
                   <div key={g.key}>
-                    <header><h2>{g.name}</h2><p>{g.desc}</p></header>
+                    <header><h2>{g.name}</h2><p>{g.desc}</p>
+                      {g.picked.length > 0 && <button className="ghost" disabled={busy} onClick={() => pick(g.rows, false)}>排除此类</button>}
+                    </header>
                     {g.rows.map((i) => (
-                      <button key={i.id} data-sfx className="item" disabled={!i.selectable} onClick={() => flip(i.id)} aria-pressed={chosen.has(i.id)}>
+                      <button key={i.id} data-sfx className="item" disabled={busy || !i.selectable} onClick={() => pick([i], !chosen.has(i.id))} aria-pressed={chosen.has(i.id)}>
                         <div className={'ck' + (chosen.has(i.id) ? ' on' : '')} />
                         <div className="m">
                           <b>{i.project ? i.project + ' · ' : ''}{i.path}{i.suggested === false && <span className="tag">需你确认</span>}</b>
-                          <span>{i.root}{i.branch ? ' · ' + i.branch : ''}</span>
+                          <span style={{whiteSpace:'normal',overflowWrap:'anywhere'}}>{i.root}{i.branch ? ' · ' + i.branch : ''}</span>
+                          <span style={{whiteSpace:'normal'}}>{i.reason}</span>
                         </div>
                         <em>{bytes(i.bytes)}</em>
                       </button>
@@ -518,19 +678,26 @@ export function App() {
             </div>
             {error && <div className="err" role="alert">{error}</div>}
             <div className="foot">
-              <div className="sum">已选 <b>{bytes(selBytes)}</b> · 将移入废纸篓，可随时恢复</div>
-              <button className="cta" data-sfx disabled={!sel.length || busy} onClick={run}>{busy ? '处理中…' : '移入废纸篓'}</button>
+              <div className="sum">已选 <b>{bytes(selBytes)}</b> · 核对后再确认移动</div>
+              <button className="cta" data-sfx disabled={!sel.length || busy} onClick={preview}>{busy ? '核对中…' : '核对清单'}</button>
             </div>
           </section>
         )}
         {page === 'projects' && (
           <section className="view on" data-testid="projects">
-            <h1>项目</h1><p className="sub">按项目查看 AI 工具的会话占用了多少磁盘空间。</p>
+            <h1>项目</h1>
+            <details className="note">
+              <summary>清理记录 · {history.length} 项</summary>
+              {historyError && <div className="err" role="alert">{historyError}</div>}
+              {receiptList(history, true)}
+            </details>
+            {error && <div className="err" role="alert">{error}</div>}
+            <p className="sub">按项目查看 AI 工具的会话占用了多少磁盘空间。</p>
             <div className="panel" style={{ marginTop: 18 }}>
               {projects.length ? projects.map((p, i) => (
-                <div className="item" key={p.name} style={{ '--i': i } as CSSProperties}>
+                <div className="item" key={p.id} style={{ '--i': i } as CSSProperties}>
                   <Gi id="i-folder" tone="cyan" size="sm" />
-                  <div className="m"><b>{p.name}</b><span>{[...p.sources].join(' · ')}</span></div>
+                  <div className="m"><b>{p.name}</b><span title={p.root}>{p.root}</span><span>{[...p.sources].join(' · ')}</span></div>
                   <span className="stack">{[...p.sources].map((s) => <Agent key={s} name={s} size={22} />)}</span>
                   <em>{bytes(p.size)}</em>
                 </div>
@@ -554,7 +721,7 @@ export function App() {
               <div className="switch-row">
                 <div className="m"><b>检查范围</b><span>{scope.length ? '' : '尚未选择'}</span>
                   <span className="chips left">{scope.map((n) => <span key={n} className="chip"><Agent name={n} size={20} />{n}</span>)}</span></div>
-                <button className="ghost" style={{ padding: '6px 14px', color: 'var(--mint)' }} onClick={() => { localStorage.removeItem(key); setOnboarded(false) }}>修改</button>
+                <button className="ghost" style={{ padding: '6px 14px', color: 'var(--mint)' }} onClick={() => { localStorage.removeItem(key); finish(); setPage('smart'); setOnboarded(false) }}>修改</button>
               </div>
             </div>
             {error && <div className="err" role="alert">{error}</div>}
