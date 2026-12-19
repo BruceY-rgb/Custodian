@@ -39,6 +39,9 @@ pub(super) struct Found {
 
 /// One listing of this user's open files. Custodian never probes per folder.
 pub(super) struct Usage {
+    reliable: bool,
+    #[cfg(target_os = "macos")]
+    pub(super) applications: HashSet<&'static str>,
     open: Vec<PathBuf>,
     servers: Vec<PathBuf>,
     /// Build tools can be starting up before they open the output directory.
@@ -66,6 +69,8 @@ impl Usage {
         }
         let mut usage = Self::parse(&text);
         let ps = Command::new("/bin/ps").args(["-axo", "command="]).output().map_err(err)?;
+        usage.reliable = output.status.success() && output.stderr.is_empty()
+            && ps.status.success() && ps.stderr.is_empty();
         usage.commands = String::from_utf8_lossy(&ps.stdout).lines().map(str::to_owned).collect();
         Ok(usage)
     }
@@ -105,15 +110,24 @@ impl Usage {
             }
         }
         finish(&command, &mut cwd, &mut listening);
-        Self { open, servers, tooling, commands: vec![] }
+        open.sort_unstable();
+        open.dedup();
+        Self { reliable:false, open, servers, tooling, commands: vec![],
+            #[cfg(target_os = "macos")]
+            applications: std::env::home_dir().map(|home| tools::activity::applications(text,&home)).unwrap_or_default(),
+        }
     }
     #[cfg(test)]
     fn with_commands(mut self, text: &str) -> Self {
         self.commands = text.lines().map(str::to_owned).collect();
         self
     }
+    #[cfg(target_os = "macos")]
+    pub(super) fn reliable(&self) -> bool {
+        self.reliable
+    }
     pub(super) fn inside(&self, dir: &Path) -> bool {
-        self.open.iter().any(|p| p.starts_with(dir))
+        self.open.get(self.open.partition_point(|p| p.as_path() < dir)).is_some_and(|p| p.starts_with(dir))
     }
     pub(super) fn tooling_in(&self, dir: &Path) -> bool {
         let named = format!("{}/", dir.display());
@@ -491,7 +505,7 @@ pub(super) fn build(
             sha256: tree.digest,
             bytes: tree.logical,
         },
-        manifest: identify(platform, &manifest_path)?,
+        manifest: Manifest::Project(identify(platform, &manifest_path)?),
         allocated: tree.exclusive,
         change_time: (0, 0),
         guard: None,
@@ -747,7 +761,7 @@ pub(super) fn dependency(
             sha256: tree.digest,
             bytes: tree.logical,
         },
-        manifest: identify(platform, &manifest_path)?,
+        manifest: Manifest::Project(identify(platform, &manifest_path)?),
         allocated: tree.exclusive,
         change_time: (0, 0),
         guard: None,
@@ -940,7 +954,7 @@ pub(super) fn worktree(
             sha256: tree.digest,
             bytes: tree.logical,
         },
-        manifest: identify(platform, &marker)?,
+        manifest: Manifest::Project(identify(platform, &marker)?),
         allocated: tree.exclusive,
         change_time: (0, 0),
         guard: None,

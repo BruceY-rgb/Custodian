@@ -10,6 +10,8 @@ mod gemini;
 mod history_actions;
 mod project;
 #[cfg(target_os = "macos")]
+pub use project::tools::{tool_cache_path, gpu::graphics_cache_path, obsolete::{obsolete_extension_path, verify_obsolete_marker}};
+#[cfg(target_os = "macos")]
 mod resources;
 mod session_metadata;
 mod watch;

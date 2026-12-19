@@ -10,6 +10,14 @@ sha2 = "0.10"
 
 [target.'cfg(target_os="macos")'.dependencies]
 libc = "0.2"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+httparse = "1.10"
+serde = "1"
+tokio={version="1",features=["net","time","rt","io-util"]}
+h2="0.4"
+http="1"
+bytes="1"
+prost="0.14"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61.3", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }

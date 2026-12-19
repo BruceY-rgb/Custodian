@@ -10,13 +10,28 @@ mod folder;
 pub(crate) mod provenance;
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(untagged)]
+enum Manifest {
+    Project(FileIdentity),
+    #[cfg(target_os = "macos")]
+    Tool { directories: Vec<(u64, u32)>, #[serde(default)] attributes: String },
+    #[cfg(target_os = "macos")]
+    Extension { parents: Vec<(u64, u32)> },
+    #[cfg(target_os = "macos")]
+    Graphics { #[serde(rename="graphicsParents")] parents: Vec<(u64,u32)>, attributes: String },
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) mod tools;
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 struct Target {
     root: PathBuf,
     root_key: String,
     parent_key: String,
     relative: String,
     identity: FileIdentity,
-    manifest: FileIdentity,
+    manifest: Manifest,
     allocated: u64,
     change_time: (i64, i64),
     // Only live previews can authorize a move. Old receipts remain readable for recovery.
@@ -67,10 +82,20 @@ impl Target {
     fn path(&self) -> PathBuf {
         self.root.join(&self.relative)
     }
+    fn is_extension(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        if matches!(self.manifest, Manifest::Extension { .. }) {return true}
+        false
+    }
+    fn is_graphics(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        if matches!(self.manifest, Manifest::Graphics { .. }) {return true}
+        false
+    }
     fn is_folder(&self) -> bool {
         #[cfg(unix)]
         {
-            self.folder.is_some()
+            self.folder.is_some() || self.is_extension() || self.is_graphics()
         }
         #[cfg(not(unix))]
         {
@@ -78,6 +103,8 @@ impl Target {
         }
     }
     fn moved_note(&self) -> &'static str {
+        if self.is_graphics() { return "图形缓存会重新生成。撤销不会覆盖新目录。" }
+        if self.is_extension() { return "已移走过期版本。撤销可恢复目录，不改变编辑器的过期标记。" }
         #[cfg(unix)]
         match &self.folder {
             Some(f) if f.worktree => {
@@ -101,7 +128,7 @@ impl Target {
     fn gone_note(&self) -> &'static str {
         if self.is_worktree() {
             "废纸篓已清空，或已移到别处，无法在这里恢复。分支和提交仍在原仓库，可以重新创建工作树。"
-        } else if self.is_folder() {
+        } else if self.is_folder() && !self.is_extension() && !self.is_graphics() {
             "废纸篓已清空，或已移到别处，无法在这里恢复。下次构建会重新生成。"
         } else {
             "废纸篓已清空，或已移到别处，无法在这里恢复。"
@@ -195,10 +222,29 @@ mod inventory {
         closed_group(&[path.to_owned()])
     }
 
-    fn closed_group(paths: &[PathBuf]) -> PResult<()> {
-        if paths.is_empty() {
-            return Ok(());
+    pub(super) fn closed_group(paths: &[PathBuf]) -> PResult<()> {
+        for chunk in path_chunks(paths) {
+            closed_chunk(chunk)?;
         }
+        Ok(())
+    }
+
+    // Bound the actual argv size, not the number of files in the inventory.
+    fn path_chunks(mut paths: &[PathBuf]) -> impl Iterator<Item = &[PathBuf]> {
+        std::iter::from_fn(move || {
+            if paths.is_empty() { return None; }
+            let mut size = 0;
+            let n = paths.iter().take_while(|p| {
+                size += p.as_os_str().len() + 16;
+                size <= 96 * 1024
+            }).count().max(1);
+            let (chunk, rest) = paths.split_at(n);
+            paths = rest;
+            Some(chunk)
+        })
+    }
+
+    fn closed_chunk(paths: &[PathBuf]) -> PResult<()> {
         let result = Command::new("/usr/sbin/lsof")
             .args(["-n", "-P", "-F", "p", "--"])
             .args(paths)
@@ -442,7 +488,7 @@ mod inventory {
             parent_key,
             relative: relative.into(),
             identity,
-            manifest,
+            manifest: Manifest::Project(manifest),
             allocated: target.blocks() * 512,
             change_time: (target.ctime(), target.ctime_nsec()),
             guard: Some(guard),
@@ -865,21 +911,42 @@ mod inventory {
         limited |= catalog.limited;
         catalog.report(&mut retained);
         *memo = catalog.memo;
+        let mut warnings = vec![];
+        let tool_progress = |source:&str, count:usize, size:u64| {
+            progress(json!({"stage":"projects","tool":source,"toolFiles":count,"bytes":bytes+size}));
+        };
+        let tool_bytes = tools::collect(
+            platform, scan, usage.as_ref().ok(), selection, &mut retained, &mut warnings, check, &tool_progress,
+        )?;
+        bytes += tool_bytes;
+        let check_file = |t: &Target| t.cache_guard.is_some() || matches!(t.manifest, Manifest::Tool { .. });
         // A silent negative result clears the whole batch. Never infer which
         // paths are idle from partial output, PID lists or an error message.
         check()?;
         let paths: Vec<_> = selection
             .candidates
             .iter()
-            .filter(|(_, t)| t.cache_guard.is_some())
+            .filter(|(_, t)| check_file(t))
             .map(|(_, t)| t.path())
             .collect();
-        if closed_group(&paths).is_err() {
+        let mut uncertain = HashSet::new();
+        let mut inspected_paths = 0;
+        for chunk in path_chunks(&paths) {
+            check()?;
+            if paths.len() > 128 {
+                progress(json!({"stage":"projects","checkingPaths":inspected_paths,"totalPaths":paths.len(),"bytes":bytes}));
+            }
+            inspected_paths += chunk.len();
+            if closed_chunk(chunk).is_err() {
+                uncertain.extend(chunk.iter().cloned());
+            }
+        }
+        if !uncertain.is_empty() {
             for (item, target) in std::mem::take(&mut selection.candidates) {
                 check()?;
-                if target.cache_guard.is_some() && ensure_closed(&target.path()).is_err() {
+                if uncertain.contains(&target.path()) && ensure_closed(&target.path()).is_err() {
                     bytes -= target.allocated;
-                    retained.push(json!({"root":target.root,"path":target.relative,"kind":"编译缓存","reason":"文件正在使用或无法核实占用"}));
+                    retained.push(json!({"root":target.root,"path":target.relative,"kind":item.get("tool").unwrap_or(&item["kind"]),"bytes":target.allocated,"reason":"文件正在使用或无法核实占用"}));
                 } else {
                     selection.candidates.push((item, target));
                 }
@@ -888,7 +955,6 @@ mod inventory {
         progress(
             json!({"stage":"projects","checked":inspected_roots.len(),"files":selection.candidates.len(),"bytes":bytes}),
         );
-        let mut warnings = vec![];
         if ["errors", "unverified"]
             .iter()
             .any(|field| scan[*field].as_array().is_some_and(|v| !v.is_empty()))
@@ -907,6 +973,9 @@ mod inventory {
         if limited {
             warnings.push("达到自动检查上限，未检查的项目和文件全部保留。可单独盘点项目。");
         }
+        warnings.sort_unstable();
+        warnings.dedup();
+        check()?;
         // A preference key is stable across scan-local IDs. It never authorizes a move.
         for (row, target) in &mut selection.candidates {
             let inputs = target.cache_guard.as_ref().map(|guard| &guard.sources);
@@ -924,6 +993,7 @@ mod inventory {
             .collect::<Vec<_>>();
         let mut report = json!({"id":selection.inventory,"items":items,"projects":inspected_roots.len(),"bytes":bytes,
             "protected":retained.len(),"retained":retained,"inspectedRoots":inspected_roots,"linkedRoots":linked,"warnings":warnings});
+        report["editorNotices"] = tools::editor_notices(scan, usage.as_ref().ok());
         super::super::resources::annotate(scan, &mut report, &markers, check)?;
         // Folder rules already explain these entries more precisely.
         let explained: HashSet<String> = report["items"]
@@ -1302,6 +1372,19 @@ impl Engine {
     fn verify_artifact(&self, target: &Target) -> PResult<()> {
         #[cfg(unix)]
         {
+            #[cfg(target_os = "macos")]
+            if target.is_graphics() {
+                return tools::gpu::verify_move(self.platform.as_ref(), target);
+            }
+            #[cfg(target_os = "macos")]
+            if target.is_extension() {
+                return tools::obsolete::verify_move(self.platform.as_ref(), target);
+            }
+            #[cfg(target_os = "macos")]
+            if matches!(target.manifest, Manifest::Tool { .. }) {
+                tools::verify(self.platform.as_ref(), target, &folder::Usage::sample()?)?;
+                return inventory::ensure_closed(&target.path());
+            }
             if let Some(folder) = &target.folder {
                 return folder::verify(self.platform.as_ref(), &self.data, target, folder);
             }
@@ -1351,21 +1434,43 @@ impl Engine {
         let mut targets = vec![];
         let mut items = vec![];
         let mut total = 0;
+        // Preview shares a single system sample. Execution still rechecks each move.
+        #[cfg(target_os = "macos")]
+        let mut tool_usage = None;
+        #[cfg(target_os = "macos")]
+        let mut tool_paths = vec![];
+        let candidates: std::collections::HashMap<_,_> = self.project.candidates.iter()
+            .filter_map(|pair|pair.0["id"].as_str().map(|key|(key,pair))).collect();
         for key in ids {
-            let (item, target) = self
-                .project
-                .candidates
-                .iter()
-                .find(|(r, _)| r["id"] == key)
-                .ok_or("该文件不在可操作清单")?;
+            let (item, target) = *candidates.get(key.as_str()).ok_or("该文件不在可操作清单")?;
             if !seen.insert(&target.identity.key) {
                 return Err("不可重复处理同一文件".into());
             }
+            #[cfg(target_os = "macos")]
+            if matches!(target.manifest, Manifest::Tool { .. } | Manifest::Extension { .. } | Manifest::Graphics { .. }) {
+                let usage = match &tool_usage {
+                    Some(sample) => sample,
+                    None => tool_usage.insert(folder::Usage::sample()?),
+                };
+                if target.is_graphics() {
+                    tools::gpu::verify(self.platform.as_ref(), target, usage)?;
+                } else if target.is_extension() {
+                    tools::obsolete::verify(self.platform.as_ref(),target,usage)?;
+                } else {
+                    tools::verify(self.platform.as_ref(), target, usage)?;
+                    tool_paths.push(target.path());
+                }
+            } else {
+                self.verify_artifact(target)?;
+            }
+            #[cfg(not(target_os = "macos"))]
             self.verify_artifact(target)?;
             targets.push(target.clone());
             items.push(item.clone());
             total += target.allocated;
         }
+        #[cfg(target_os = "macos")]
+        inventory::closed_group(&tool_paths)?;
         // Moving a top-level cache changes the root ctime guarded by DMGs.
         targets.sort_by_key(|t| !t.relative.contains('/'));
         let preview = id();
@@ -1407,7 +1512,9 @@ impl Engine {
         }
         tx.commit().map_err(err)?;
         let mut receipts = vec![];
-        for (key, target) in batch {
+        #[cfg(target_os = "macos")]
+        let mut occupancy = None;
+        for (index, (key, target)) in batch.iter().enumerate() {
             if self
                 .db
                 .execute(
@@ -1420,9 +1527,20 @@ impl Engine {
                 return Err("该清理任务不再有效".into());
             }
             let mut token = None;
-            let (state, receipt) = match self.verify_artifact(&target) {
+            #[cfg(target_os = "macos")]
+            let verified = if matches!(target.manifest,Manifest::Tool { .. }) {
+                // Recheck live usage in short batches. Always verify identity, parent
+                // chain and contents individually, including the native file descriptor.
+                tools::verify_move(self.platform.as_ref(), &batch[index..], &mut occupancy)
+            } else {
+                occupancy = None;
+                self.verify_artifact(target)
+            };
+            #[cfg(not(target_os = "macos"))]
+            let verified = { let _ = index; self.verify_artifact(target) };
+            let (state, receipt) = match verified {
                 Err(reason) => ("skipped", target.receipt(&key, "已跳过", &reason)),
-                Ok(()) => match self.recycle_target(&target) {
+                Ok(()) => match self.recycle_target(target) {
                     Ok(result) => {
                         let mut row = target.receipt(&key, "已移入废纸篓", target.moved_note());
                         row["freeDelta"] =
@@ -1458,6 +1576,14 @@ impl Engine {
         // Nothing is left to move: report that and keep the stored receipt.
         if let Some(row) = self.settled(&t, &token, &original) {
             return Ok(row);
+        }
+        #[cfg(target_os = "macos")]
+        if matches!(t.manifest, Manifest::Tool { .. }) {
+            tools::verify_restore(&t)?;
+        }
+        #[cfg(target_os = "macos")]
+        if t.is_extension() || t.is_graphics() {
+            tools::obsolete::restore_check(self.platform.as_ref(),&t,&token)?;
         }
         if t.root.canonicalize().map_err(err)? != t.root
             || self.platform.directory_key(&t.root)? != t.root_key
@@ -1512,6 +1638,10 @@ impl Engine {
     /// A restored folder must hold everything it had. Otherwise it goes back to
     /// the Trash, and the new recovery token is returned.
     fn return_incomplete(&self, t: &Target) -> PResult<Option<String>> {
+        #[cfg(target_os = "macos")]
+        if (t.is_extension() || t.is_graphics()) && !tools::obsolete::intact(self.platform.as_ref(),t,&t.path())? {
+            return Err("恢复后的目录内容不符，请检查原目录".into());
+        }
         #[cfg(unix)]
         if let Some(folder) = &t.folder {
             let reason = match folder::intact(self.platform.as_ref(), t, folder) {

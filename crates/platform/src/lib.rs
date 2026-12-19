@@ -4,6 +4,9 @@ use std::path::Path;
 use custodian_engine::{FileIdentity, PResult, Platform, PurgeResult, RecycleResult, ServiceRef};
 use serde_json::Value;
 
+#[cfg(target_os = "macos")]
+pub mod docker;
+
 #[cfg(any(windows, target_os = "macos"))]
 mod session_processes;
 

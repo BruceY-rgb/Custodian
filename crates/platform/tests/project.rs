@@ -88,6 +88,13 @@ impl Fixture {
         assert_eq!(selected[0]["path"], "release/lab-1.0.0.dmg");
         let key = selected[0]["id"].as_str().unwrap().to_owned();
         let id = inv["id"].as_str().unwrap().to_owned();
+        // A mixed request must reject the whole selection, including the valid file.
+        let docker_key = format!("images:sha256:{}", "a".repeat(64));
+        assert_eq!(
+            e.preview_project(id.clone(), vec![key.clone(), docker_key])
+                .unwrap_err(),
+            "该文件不在可操作清单"
+        );
         assert!(e
             .preview_project(id.clone(), vec![key.clone(), key.clone()])
             .is_err());

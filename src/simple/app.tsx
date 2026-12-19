@@ -1,16 +1,32 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import { api, demo, scopeOf, type Item, type Plan, type ProjectReceipt, type ScanProgress, type Snapshot, type Workspace } from './api'
-import { bytes, diskUsage, project, projectIdentity } from '../workspace-model'
+import { bytes, diskUsage, project, projectIdentity, type Observation } from '../workspace-model'
 import { setSound, sfx, useSound } from './sound'
-import { Preferences, exactPreview, fullPath, reconcile, restoreOne, scopeKey } from './review'
+import { Preferences, exactPreview, fullPath, isTool, reconcile, restoreOne, scopeKey } from './review'
+import { useDocker } from './use-docker'
+import { DockerCard } from './docker-report'
+import { Agent } from './agent'
+import { CacheList, EditorNoticeBar, Paged } from './cache-list'
+import { artifactLabel, distinctMarks, productItems, productOf, productScopes, scopeLabel, toggleProduct } from './products'
 import './simple.css'
 import './design.css'
 
 type Page = 'smart' | 'clean' | 'projects' | 'guard'
 type Phase = 'home' | 'scanning' | 'result' | 'done'
 
+function Kept({ rows, expanded }: { rows: Observation[]; expanded?: boolean }) {
+  if (!rows.length) return null
+  return <details className="note" open={expanded}>
+    <summary>已保留 {rows.length} 项 · 查看原因</summary>
+    {rows.map((r,i) => <p key={i} style={{overflowWrap:'anywhere'}}>
+      {productOf(r.kind)} · {r.location ?? (r.path ? fullPath({root:r.root,path:r.path}) : r.root)} {r.name} {r.ports?.join(', ')} · {r.reason}
+    </p>)}
+  </details>
+}
+
 const GROUPS = [
   { key: 'cache', name: '编译缓存', icon: 'i-box', tone: 'mint', kinds: ['编译缓存', '构建产物'], desc: '已核对缓存来源。下次编译或安装依赖可能稍慢。', short: '下次编译或安装依赖时重建' },
+  { key: 'tools', name: '工具缓存与日志', icon: 'i-folder', tone: 'violet', kinds: ['工具缓存与日志'], desc: '整组选中会包含所有工具下该类型的可选项。', short: '按缓存类型选择，保留会话和设置' },
   { key: 'tree', name: '闲置工作树', icon: 'i-branch', tone: 'cyan', kinds: ['闲置工作树'], desc: 'Agent 创建、超过 7 天未用、没有改动且提交都已推送。由你勾选。', short: '超过 7 天未用、没有未提交改动的 Agent 副本' },
   { key: 'old', name: '旧安装包', icon: 'i-pkg', tone: 'amber', kinds: ['旧版发布包'], desc: '已找到当前版本。旧包可能是唯一副本，请确认不再需要后再勾选。', short: '可能是唯一副本，需要你确认' },
 ] as const
@@ -25,16 +41,6 @@ const Icon = ({ id, size }: { id: string; size?: number }) => (
 const Gi = ({ id, tone, size }: { id: string; tone: string; size?: 'lg' | 'sm' }) => (
   <div className={'gi ' + tone + (size ? ' ' + size : '')}><Icon id={id} /></div>
 )
-/** The product's own mark for an agent, from the bundled icon files. */
-function Agent({ name, size = 40, ring }: { name: string; size?: number; ring?: boolean }) {
-  const codex = name === 'Codex'
-  return (
-    <span className={'agent' + (codex ? ' codex' : ' claude') + (ring ? ' ring' : '')} style={{ width: size, height: size }} title={name}>
-      <img alt="" src={codex ? '/agents/codex.png' : '/agents/claude.svg'} draggable={false} />
-    </span>
-  )
-}
-
 function useCountUp(target: number, ms = 900) {
   const [v, setV] = useState(0)
   const from = useRef(0)
@@ -122,9 +128,39 @@ function Shell({ phase, children }: { phase: string; children: ReactNode }) {
   )
 }
 
-function Onboarding({ sources, scope, setScope, done }: { sources: { name: string; path: string }[]; scope: string[]; setScope: (s: string[]) => void; done: () => void }) {
+type ScopeProps = { sources: Workspace['sources']; scope: string[]; setScope: (next: string[]) => void }
+
+function ScopePicker({ sources, scope, setScope }: ScopeProps) {
+  const products = productScopes(sources.map(s => s.name), scope)
+  return (
+    <div className={'src products' + (products.length > 2 ? ' multi' : '')}>
+      {products.map(g => (
+        <div className="product-row" key={g.name}>
+          <button className="row glass" aria-pressed={g.state} onClick={() => {
+            sfx.select(g.state !== true)
+            setScope(toggleProduct(scope, g))
+          }}>
+            <Agent name={g.name} size={36} />
+            <div className="m"><b>{g.name}</b><span>{g.state === 'mixed' ? '仅选 ' + g.enabled.map(scopeLabel).join(' · ') : g.summary}</span></div>
+            <div className={'ck' + (g.state === true ? ' on' : g.state === 'mixed' ? ' partial' : '')} />
+          </button>
+          {g.keys.length > 1 && <details>
+            <summary aria-label={g.name + ' 分项设置'}>分项设置</summary>
+            {g.keys.map(k => (
+              <label key={k} title={sources.find(s => s.name === k)?.path}>
+                <input type="checkbox" checked={scope.includes(k)} onChange={e => setScope(e.target.checked ? [...scope, k] : scope.filter(x => x !== k))} />
+                {scopeLabel(k)}
+              </label>
+            ))}
+          </details>}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function Onboarding({ sources, scope, setScope, dockerAvailable, done }: ScopeProps & { dockerAvailable?: boolean; done: () => void }) {
   const [step, setStep] = useState(0)
-  const toggle = (n: string) => { sfx.select(!scope.includes(n)); setScope(scope.includes(n) ? scope.filter((x) => x !== n) : [...scope, n]) }
   return (
     <div className="ob" data-testid="onboarding">
       {step === 0 && (
@@ -134,8 +170,8 @@ function Onboarding({ sources, scope, setScope, done }: { sources: { name: strin
             <img className="logo-img" alt="Custodian" src="/logo.png" width={92} height={92} draggable={false} />
             <Agent name="Codex" size={64} ring />
           </div>
-          <h1>让 AI 开发不再吃掉你的磁盘</h1>
-          <p className="sub">Codex、Claude Code 会留下大量构建产物、旧工作树和缓存。扫描后先看建议，由你确认清理。</p>
+          <h1>给开发工具腾出空间</h1>
+          <p className="sub">一起检查编程助手和编辑器留下的项目产物、缓存与旧日志。</p>
           <div className="safe">
             <div><b>只移入废纸篓</b>清空前可尝试恢复</div>
             <div><b>先看再清</b>每一项都能核对</div>
@@ -146,20 +182,12 @@ function Onboarding({ sources, scope, setScope, done }: { sources: { name: strin
       )}
       {step === 1 && (
         <div className="slide on">
-          <h1>我们要看哪里？</h1>
-          <p className="sub">只读取本机的项目目录与会话索引，不上传任何内容。之后可在「守护」中修改。</p>
-          <div className="src">
-            {sources.map((s) => (
-              <button key={s.name} data-sfx className="row glass" onClick={() => toggle(s.name)} aria-pressed={scope.includes(s.name)}>
-                <Agent name={s.name} size={40} />
-                <div className="m"><b>{s.name}</b><span>{s.path}</span></div>
-                <div className={'ck' + (scope.includes(s.name) ? ' on' : '')} />
-              </button>
-            ))}
-          </div>
+          <h1>要检查哪些工具？</h1>
+          <p className="sub">每个工具只需选一次。可展开分项设置，数据只在本机处理。</p>
+          <ScopePicker sources={sources} scope={scope} setScope={setScope} />
           <div className="acts">
             <button className="ghost" onClick={() => setStep(0)}>返回</button>
-            <button className="cta" disabled={!scope.length} onClick={() => setStep(2)}>授权并继续</button>
+            <button className="cta" disabled={!scope.length && !dockerAvailable} onClick={() => setStep(2)}>{scope.length ? '授权并继续' : '跳过，稍后选择'}</button>
           </div>
         </div>
       )}
@@ -181,19 +209,27 @@ const BITS = Array.from({ length: 22 }, (_, i) => ({
   '--a': (i / 22) * 360 + 'deg', '--d': (i % 7) * 0.28 + 's', '--r': 90 + (i % 5) * 18 + 'px',
 }) as CSSProperties)
 
-function Scanning({ progress, stop, stopping }: { progress?: ScanProgress; stop: () => void; stopping: boolean }) {
+function Scanning({ scope, progress, stop, stopping }: { scope: string[]; progress?: ScanProgress; stop: () => void; stopping: boolean }) {
+  const marks = distinctMarks(scope)
   const base = { sessions: 8, processes: 35, projects: 50 }[progress?.stage ?? 'sessions']
   const pct = Math.min(96, base + (progress?.stage === 'projects' ? Math.min(45, (progress.checked ?? 0) * 3) : 0))
   const found = useCountUp(progress?.bytes ?? 0, 600)
-  const log = stopping ? '正在停止…' : progress?.stage === 'projects' ? '正在查找构建产物和旧文件…' : progress?.stage === 'processes' ? '正在确认没有程序占用…' : '正在读取 ' + (progress?.source ?? 'Agent') + ' 会话…'
+  const log = stopping ? '正在停止…'
+    : scope.length === 1 && scope[0] === 'Docker' ? '正在只读核对 Docker 本地占用…'
+    : progress?.totalPaths ? `正在复核占用 · ${progress.checkingPaths} / ${progress.totalPaths} 项`
+    : progress?.tool ? `正在检查 ${productOf(progress.tool)} · 已发现 ${progress.toolFiles} 项候选`
+    : scope.every(isTool) ? '正在检查缓存和旧日志…' : progress?.stage === 'projects' ? '正在查找构建产物和旧文件…' : progress?.stage === 'processes' ? '正在确认没有程序占用…' : '正在读取 ' + (progress?.source ?? 'Agent') + ' 会话…'
   return (
     <section className="view center on" data-testid="scanning">
-      <h2>正在扫描…</h2>
+      <h2>{scope.length > 1 && scope.includes('Docker') ? '正在扫描开发工具和 Docker…' : '正在扫描…'}</h2>
       <div className="ring">
         <div className="bits" aria-hidden="true">{BITS.map((s, i) => <i key={i} style={s} />)}</div>
         <div className="orbit" aria-hidden="true">
-          <span style={{ '--r': '0deg' } as CSSProperties}><Agent name="Claude Code" size={34} ring /></span>
-          <span style={{ '--r': '180deg' } as CSSProperties}><Agent name="Codex" size={34} ring /></span>
+          {marks.map((name, i) => (
+            <span key={name} style={{ '--r': (360 * i / marks.length) + 'deg' } as CSSProperties}>
+              <Agent name={name} size={34} ring />
+            </span>
+          ))}
         </div>
         <svg viewBox="0 0 100 100"><circle className="t" cx="50" cy="50" r="44" /><circle className="p" cx="50" cy="50" r="44" strokeDasharray="276.46" strokeDashoffset={276.46 * (1 - pct / 100)} /></svg>
         <div className="in"><b>{progress?.bytes ? bytes(found) : '—'}</b><span>已检查</span></div>
@@ -215,9 +251,11 @@ export function App() {
   const [snap, setSnap] = useState<Snapshot>()
   const [page, setPage] = useState<Page>('smart')
   const [phase, setPhase] = useState<Phase>('home')
+  const [byProduct, setByProduct] = useState(false)
   const [cat, setCat] = useState<string>('cache')
   const [scope, setScope] = useState<string[]>([])
   const [progress, setProgress] = useState<ScanProgress>()
+  const [dockerOnly, setDockerOnly] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [error, setError] = useState('')
   const [chosen, setChosen] = useState<Set<string>>(new Set())
@@ -232,6 +270,24 @@ export function App() {
   const scanId = useRef('')
   const lock = useRef(false)
   const stopped = useRef(false)
+
+  const docker = useDocker(value => {
+    if (value && (lock.current || plan)) return false
+    lock.current = value
+    setBusy(value)
+    return true
+  })
+  async function toggleDocker() {
+    if (lock.current || plan) return
+    lock.current = true
+    setBusy(true)
+    setError('')
+    try {
+      await docker.toggle()
+      if (phase === 'result') finish()
+    } catch (e) { setError(String(e)) }
+    finally { lock.current = false; setBusy(false) }
+  }
 
   const rec = ws?.recommendations
   const items = rec?.items ?? []
@@ -284,24 +340,37 @@ export function App() {
   }, [])
 
   async function startScan() {
-    if (lock.current || plan || !scope.length) return
+    if (lock.current || plan || (!scope.length && !docker.enabled)) return
+    docker.clear()
     lock.current = true
     stopped.current = false
     setError('')
     setStopping(false)
     setProgress(undefined)
+    setDockerOnly(!scope.length)
     setPhase('scanning')
     setPage('smart')
     sfx.start()
     scanId.current = crypto.randomUUID()
     try {
-      const w = await api.scan(scope, scanId.current, (p) => {
-        setProgress((prev) => ({ ...prev, ...p }))
+      const progress = (p: ScanProgress) => {
+        setProgress(prev => ({ ...prev, ...p }))
         sfx.tick(p.stage === 'sessions' ? 0.1 : p.stage === 'processes' ? 0.4 : Math.min(1, 0.5 + (p.checked ?? 0) / 20))
-      })
+      }
+      const w = docker.enabled
+        ? await docker.scan(scanId.current, () => stopped.current, scope.length ? {
+          scope, progress, failed: message => setError('文件扫描未完成　' + message),
+        } : undefined)
+        : await api.scan(scope, scanId.current, progress)
       if (stopped.current) {
         setPhase('home')
         flash('已停止扫描，没有移动任何文件。')
+      } else if (!w || (docker.enabled && (w.recommendationError || !w.recommendations ||
+        !w.scans[0] || scopeKey(w.scans[0].scope) !== scopeKey(scope)))) {
+        if (w) setError('文件扫描未完成　' + (w.recommendationError || '请重新扫描。'))
+        setWs(prev => prev && { ...prev, recommendations: undefined })
+        setChosen(new Set())
+        setPhase('result')
       } else {
         setWs(w)
         if (w.recommendationError) throw new Error(w.recommendationError)
@@ -314,7 +383,8 @@ export function App() {
         }
         if (!w.recommendations) throw new Error('扫描已完成。此平台目前只支持查看项目，尚未开放清理。')
         setChosen(preferences.current.adopt(scope, w.recommendations))
-        setCat('cache')
+        setByProduct(true)
+        setCat('')
         setPhase('result')
         sfx.found()
       }
@@ -326,6 +396,25 @@ export function App() {
       lock.current = false
     }
   }
+  async function retryDocker() {
+    if (lock.current || plan || !docker.enabled) return
+    lock.current = true
+    docker.clear()
+    stopped.current = false
+    setStopping(false)
+    setProgress(undefined)
+    setDockerOnly(true)
+    setPhase('scanning')
+    scanId.current = crypto.randomUUID()
+    try {
+      await docker.scan(scanId.current, () => stopped.current)
+      if (stopped.current) flash('Docker 扫描已停止。')
+    } finally {
+      lock.current = false
+      setPhase('result')
+    }
+  }
+
   async function stopScan() {
     stopped.current = true
     setStopping(true)
@@ -334,14 +423,33 @@ export function App() {
 
   const sel = useMemo(() => items.filter((i) => chosen.has(i.id)), [items, chosen])
   const selBytes = sel.reduce((n, i) => n + i.bytes, 0)
-  const groups = GROUPS.map((g) => {
-    const rows = items.filter((i) => (g.kinds as readonly string[]).includes(i.kind))
+  const toolHeld = (rec?.retained ?? []).filter(r => isTool(r.kind))
+  const byType = GROUPS.map(g => ({ ...g, held: g.key === 'tools' ? toolHeld : [], rows: items.filter(i => (g.kinds as readonly string[]).includes(i.kind)) }))
+  const byTool = useMemo(() => productItems(items, scan0?.rows ?? [], rec?.retained), [items, scan0, rec])
+  const shared = byTool.reduce((n,g) => n + g.rows.length,0) > items.length
+  const groups = (byProduct ? byTool : byType).map(g => {
+    const rows = g.rows
     const picked = rows.filter((r) => chosen.has(r.id))
-    return { ...g, rows, picked, total: rows.reduce((n, r) => n + r.bytes, 0), pickedBytes: picked.reduce((n, r) => n + r.bytes, 0) }
-  }).filter((g) => g.rows.length)
+    const total = rows.reduce((n,r) => n+r.bytes,0)
+    const occupied = g.held.reduce((n,r) => n+(r.bytes ?? 0),total)
+    return { ...g, rows, picked, total, occupied, pickedBytes: picked.reduce((n, r) => n + r.bytes, 0) }
+  }).filter((g) => g.rows.length || g.held.length)
 
-  const retained = [...(rec?.retained ?? []), ...(rec?.observed ?? [])]
+  const active = groups.find(g => g.key === cat) ?? groups[0]
+  const displayMode = (
+    <div className="mode" aria-label="查看方式">
+      {[true, false].map(product => (
+        <button key={String(product)} aria-pressed={product === byProduct} onClick={() => { setByProduct(product); setCat('') }}>
+          {product ? '按工具' : '按类型'}
+        </button>
+      ))}
+    </div>
+  )
+
+  const retained = [...(rec?.retained ?? []).filter(r => !isTool(r.kind)), ...(rec?.observed ?? [])]
   const warnings = rec?.warnings ?? []
+  const editorNotices = rec?.editorNotices ?? []
+  const noticeBar = <EditorNoticeBar notices={editorNotices} busy={busy} rescan={startScan} />
 
   function pick(rows: Item[], on: boolean) {
     if (lock.current || plan) return
@@ -351,6 +459,19 @@ export function App() {
     setChosen(preferences.current.remember(ids))
     setError('')
   }
+
+  const fileRow = (i: Item) => (
+    <button key={i.id} data-sfx className="item" disabled={busy || !i.selectable} onClick={() => pick([i], !chosen.has(i.id))} aria-pressed={chosen.has(i.id)}>
+      <div className={'ck' + (chosen.has(i.id) ? ' on' : '')} />
+      {!byProduct && i.tool && <Agent name={i.tool} size={28} />}
+      <div className="m">
+        <b>{i.tool ? (byProduct ? '' : productOf(i.tool) + ' · ') + artifactLabel(i) + ' · ' + i.path.split('/').pop() : (byProduct ? i.kind + ' · ' : '') + (i.project ? i.project + ' · ' : '') + i.path}{i.suggested === false && <span className="tag">需你确认</span>}</b>
+        <span style={{whiteSpace:'normal',overflowWrap:'anywhere'}}>{i.tool ? fullPath(i) : i.root}{i.branch ? ' · ' + i.branch : ''}</span>
+        <span style={{whiteSpace:'normal'}}>{i.reason}</span>
+      </div>
+      <em>{bytes(i.bytes)}</em>
+    </button>
+  )
 
   async function preview() {
     if (lock.current || plan || !rec || !sel.length) return
@@ -411,6 +532,7 @@ export function App() {
       setError(String(e) + '。请先核对项目中的清理记录，不要重复执行。')
     } finally {
       setPlan(undefined)
+      docker.clear()
       setPhase('done')
       setPage('smart')
       lock.current = false
@@ -432,17 +554,25 @@ export function App() {
     sfx.undo()
     let failed = 0
     const update = fromHistory ? setHistory : setReceipts
+    const changes = new Map<string,ProjectReceipt>()
+    const flush = () => {
+      const batch = new Map(changes)
+      changes.clear()
+      update(all => all.map(r => batch.get(r.id) ?? r))
+    }
     try {
       for (const row of rows) {
         try {
           const next = await restoreOne(row, api.restore)
-          update(all => all.map(r => r.id === row.id ? next : r))
+          changes.set(row.id,next)
           if (next.status !== '已恢复') failed++
         } catch (e) {
           failed++
-          update(all => all.map(r => r.id === row.id ? {...r, reason:String(e)} : r))
+          changes.set(row.id,{...row, reason:String(e)})
         }
+        if (changes.size === 50) flush()
       }
+      if (changes.size) flush()
       if (fromHistory) {
         // Invalidate any open review after changing the filesystem.
         if (phase === 'result') finish()
@@ -465,6 +595,7 @@ export function App() {
   }
 
   function finish() {
+    docker.clear()
     setWs(w => w && { ...w, recommendations: undefined })
     setReceipts([])
     setPhase('home')
@@ -472,7 +603,7 @@ export function App() {
   }
 
   function receiptList(rows: ProjectReceipt[], past = false) {
-    return rows.map(r => (
+    return <Paged rows={rows} render={r => (
       <div className="item" key={r.id}>
         <div className="m">
           <b style={{whiteSpace:'normal',overflowWrap:'anywhere'}}>{r.status} · {r.path}</b>
@@ -481,7 +612,7 @@ export function App() {
         {r.canRestore && r.status === '已移入废纸篓' &&
           <button className="ghost" disabled={busy} onClick={() => undo([r], past)}>恢复</button>}
       </div>
-    ))
+    )} />
   }
 
   const projects = useMemo(() => {
@@ -497,16 +628,27 @@ export function App() {
   }, [scan0])
 
   // An empty inventory has nothing to review, so the review page stays closed.
-  const canClean = !!rec && items.length > 0 && phase === 'result'
+  const canClean = !!rec && groups.length > 0 && phase === 'result'
   const total = useCountUp(selBytes, 1100)
   const freed = useCountUp(phase === 'done' ? movedBytes : 0, 1300)
   const agents = ws?.sources.filter((s) => scopeOf(ws).includes(s.name)) ?? []
+  // Keep a selected source visible and switchable if it disappears during a scan.
+  for (const name of scope) {
+    if (!agents.some(s => s.name === name)) agents.push({ name, path: '本次未检测到此来源，可点按取消' })
+  }
+  const products = productScopes(agents.map(s => s.name), scope)
+  function updateScope(next: string[]) {
+    if (lock.current || plan) return
+    if (phase === 'result') finish()
+    setScope(next)
+    localStorage.setItem(scopeStorage, JSON.stringify(next))
+  }
   const tint = !onboarded ? 'intro' : page !== 'smart' ? 'home' : phase === 'home' ? 'home' : phase === 'scanning' ? 'scan' : phase
 
   if (!onboarded)
     return (
       <Shell phase="intro">
-        <Onboarding sources={agents} scope={scope} setScope={setScope} done={() => { localStorage.setItem(key, '1'); localStorage.setItem(scopeStorage, JSON.stringify(scope)); setOnboarded(true) }} />
+        <Onboarding dockerAvailable={!!ws && snap?.dockerAvailable} sources={agents} scope={scope} setScope={setScope} done={() => { localStorage.setItem(key, '1'); localStorage.setItem(scopeStorage, JSON.stringify(scope)); setOnboarded(true) }} />
       </Shell>
     )
 
@@ -527,13 +669,6 @@ export function App() {
           </button>
         ))}
         <div className="sp" />
-        <div className="agents" aria-label="已授权的 Agent">
-          {agents.map((s) => (
-            <button key={s.name} className={'ag' + (scope.includes(s.name) ? ' live' : '')} data-tip={s.name + (scope.includes(s.name) ? ' · 已启用' : ' · 未启用')} disabled={!!plan || busy || phase === 'scanning'} onClick={() => navigate('guard')}>
-              <Agent name={s.name} size={34} />
-            </button>
-          ))}
-        </div>
         <button className="nav snd" data-sfx data-tip={sound ? '关闭音效' : '开启音效'} aria-label={sound ? '关闭音效' : '开启音效'} aria-pressed={sound} onClick={() => setSound(!sound)}>
           <Icon id={sound ? 'i-sound' : 'i-mute'} size={20} />
         </button>
@@ -543,37 +678,46 @@ export function App() {
           <section className="view center on" data-testid="home">
             <h1>{scan0 ? '再扫描一次？' : '欢迎使用'}</h1>
             <p className="sub">{scan0 ? '上次扫描：' + new Date(scan0.at).toLocaleString('zh-CN', { hour12: false }) : '让我们看看有多少空间可以找回。'}</p>
-            <div className="orb"><span className="spin" /><button data-sfx disabled={!scope.length} onClick={startScan}>扫描</button></div>
-            <div className="chips">
-              {agents.map((s) => (
-                <span key={s.name} className={'chip' + (scope.includes(s.name) ? '' : ' off')}><Agent name={s.name} size={20} />{s.name}</span>
+            <div className="orb"><span className="spin" /><button data-sfx disabled={busy || (!scope.length && !docker.enabled)} onClick={startScan}>扫描</button></div>
+            <div className="chips product-chips" aria-label="扫描范围">
+              {products.map(g => (
+                <button key={g.name} className={'chip' + (!g.state ? ' off' : '')} aria-pressed={g.state}
+                  title={g.state === 'mixed' ? '仅选 ' + g.enabled.map(scopeLabel).join(' · ') + '，点按选择全部' : g.summary}
+                  onClick={() => updateScope(toggleProduct(scope, g))}>
+                  <Agent name={g.name} size={22} />{g.name}
+                  {g.state === 'mixed' && <small>部分</small>}
+                </button>
               ))}
+              {snap?.dockerAvailable && <button data-testid="docker-scope" className={'chip' + (docker.enabled ? '' : ' off')}
+                aria-pressed={docker.enabled} disabled={busy} onClick={toggleDocker} title="扫描本机 Docker Desktop，仅本窗口有效">
+                <Agent name="Docker" size={22} />Docker<small>手动</small>
+              </button>}
             </div>
-            <p className="hint">{scope.length ? '只检查已勾选来源留下的文件' : '请在守护中选择检查范围'}</p>
+            <div className="scope-help">
+              <span>{docker.enabled ? 'Docker 与所选工具一起扫描，删除需逐项确认且无法撤销' : scope.length ? '点按图标选择整个工具，清理前可逐项核对' : '请选择要扫描的工具'}</span>
+              <button onClick={() => navigate('guard')}>管理范围</button>
+            </div>
             {error && <div className="err" role="alert">{error}</div>}
           </section>
         )}
-        {page === 'smart' && phase === 'scanning' && <Scanning progress={progress} stop={stopScan} stopping={stopping} />}
+        {page === 'smart' && phase === 'scanning' && <Scanning scope={dockerOnly ? ['Docker'] : docker.enabled ? [...scope, 'Docker'] : scope} progress={progress} stop={stopScan} stopping={stopping} />}
         {plan && (
           <section className="view on" data-testid="confirm">
             <button className="back" onClick={back} disabled={busy}>返回修改</button>
             <h1>确认清理</h1>
             <p className="sub">仅移动下列文件。正在使用或已经变化的项目会跳过。</p>
             <div className="panel" style={{marginTop:18}}>
-              {[...new Set(plan.items.map(i => i.project || i.root))].map(root => (
-                <div key={root}>
-                  <header style={{overflowWrap:'anywhere'}}>{root}</header>
-                  {plan.items.filter(i => (i.project || i.root) === root).map(i => (
+              <header>本次移动 {plan.items.length} 项 · {bytes(plan.bytes)}</header>
+              <Paged rows={plan.items} render={i => (
                     <div key={i.id} className="item">
+                      {i.tool && <Agent name={i.tool} size={28} />}
                       <div className="m">
                         <b style={{whiteSpace:'normal', overflowWrap:'anywhere'}}>{fullPath(i)}</b>
                         <span style={{whiteSpace:'normal'}}>{i.reason}</span>
                       </div>
                       <em>{bytes(i.bytes)}</em>
                     </div>
-                  ))}
-                </div>
-              ))}
+              )} />
             </div>
             <div className="foot">
               <div className="sum">{sel.length} 项 · <b>{bytes(plan.bytes)}</b> · 移动后仍占用磁盘空间</div>
@@ -583,41 +727,53 @@ export function App() {
         )}
         {!plan && page === 'smart' && phase === 'result' && (
           <section className="view on" data-testid="result">
-            {items.length ? (
+            {docker.enabled && !groups.length && <>
+              <h1>{scope.length ? '扫描结果' : '本地空间使用情况'}</h1>
+              {scope.length > 0 && !error && (editorNotices.length ? noticeBar : <p className="sub">其他已检查的工具没有可选文件。</p>)}
+            </>}
+            {docker.report && <DockerCard report={docker.report} kept={docker.kept} onKeep={docker.onKeep} busy={busy} actions={docker.actions} />}
+            {docker.failure && <div className="err" role="alert"><b>Docker 未完成扫描　</b>{docker.failure}</div>}
+            {docker.enabled && scope.length > 0 && <button className="ghost" data-testid="docker-retry"
+              disabled={busy} onClick={retryDocker}>仅重新扫描 Docker</button>}
+            {groups.length ? (
               <>
-                <h1>{sel.length ? <>已选 <span className="grad">{bytes(total)}</span></> : '请选择要整理的文件'}</h1>
-                <p className="sub">已选 {sel.length} 项，共 {items.length} 项候选。点开卡片查看依据。</p>
+                <h1 style={docker.enabled ? { marginTop: 24 } : undefined}>{sel.length ? <>已选 <span className="grad">{bytes(total)}</span></> : items.length ? '请选择要整理的文件' : '没有可移项，查看保留原因'}</h1>
+                <div className="review-head"><p className="sub">已选 {sel.length} 项，共 {items.length} 项候选。{byProduct && shared ? '多个工具共用的项目只计一次。' : '点开卡片查看依据。'}</p>{displayMode}</div>
+                {noticeBar}
                 <div className={'cards n' + groups.length}>
                   {groups.map((g, i) => (
                     <button key={g.key} className="card" style={{ '--i': i } as CSSProperties} onMouseMove={track} onMouseLeave={untrack} onClick={() => { setCat(g.key); setPage('clean') }}>
-                      <Gi id={g.icon} tone={g.tone} size="lg" />
+                      {byProduct ? <Agent name={g.name} size={40} /> : <Gi id={g.icon} tone={g.tone} size="lg" />}
                       <h2>{g.name}</h2><p>{g.short}</p>
-                      <div className="big">{bytes(g.pickedBytes)}</div>
-                      <span className="link">已选 {g.picked.length}/{g.rows.length} 项 ›</span>
+                      <div className="big">{bytes(g.occupied)} <small>已统计占用</small></div>
+                      <p>可选 {bytes(g.total)} · 已选 {bytes(g.pickedBytes)}</p>
+                      <span className="link">{g.rows.length ? `已选 ${g.picked.length}/${g.rows.length} 项` : '查看原因'}{g.held.length ? ` · 保留 ${g.held.length} 项` : ''} ›</span>
                     </button>
                   ))}
                 </div>
                 <div className="runbar">
                   <button className="ghost" onClick={() => { setCat(groups[0].key); setPage('clean') }}>全部查看</button>
-                  <button className="runbtn" data-sfx disabled={!sel.length || busy} onClick={preview}>{busy ? '核对中' : '核对清单'}<small>{bytes(selBytes)}</small></button>
-                  <button className="ghost" disabled={busy} onClick={startScan}>重新扫描</button>
+                  {items.length
+                    ? <button className="runbtn" data-sfx disabled={!sel.length || busy} onClick={preview}>{busy ? '核对中' : '核对清单'}<small>{bytes(selBytes)}</small></button>
+                    : <button className="cta" disabled={busy} onClick={finish}>完成</button>}
+                  {!editorNotices.length && <button className="ghost" disabled={busy} onClick={startScan}>重新扫描</button>}
                 </div>
               </>
+            ) : docker.enabled ? (
+              <div className="runbar">
+                <button className="ghost" disabled={busy} onClick={startScan}>重新扫描</button>
+                <button className="cta" disabled={busy} onClick={finish}>完成</button>
+              </div>
             ) : (
               <div className="center" style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
                 <div className="logo big"><svg className="draw" viewBox="0 0 24 24" fill="none" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 5 5 9-10" /></svg></div>
-                <h1>{warnings.length ? '部分内容未检查' : '没有可选项'}</h1>
-                <p className="sub">本次核实的范围内没有需要处理的文件。</p>
+                <h1>{warnings.length || editorNotices.length ? '部分内容未检查' : '没有可选项'}</h1>
+                {editorNotices.length ? noticeBar : <p className="sub">本次核实的范围内没有需要处理的文件。</p>}
                 <button className="cta" style={{ marginTop: 20 }} onClick={() => setPhase('home')}>完成</button>
               </div>
             )}
             {warnings.map(w => <p className="hint" key={w}>{w}</p>)}
-            {!!retained.length && <details className="note">
-              <summary>已保留 {retained.length} 项 · 查看原因</summary>
-              {retained.map((r,i) => <p key={i} style={{overflowWrap:'anywhere'}}>
-                {r.kind} · {r.location ?? (r.path ? fullPath({root:r.root,path:r.path}) : r.root)} {r.name} {r.ports?.join(', ')} · {r.reason}
-              </p>)}
-            </details>}
+            <Kept rows={retained} />
             {error && <div className="err" role="alert">{error}</div>}
           </section>
         )}
@@ -644,34 +800,29 @@ export function App() {
         {!plan && page === 'clean' && rec && (
           <section className="view on" data-testid="review">
             <button className="back" disabled={busy} onClick={() => setPage('smart')}><Icon id="i-chev" size={16} />返回概览</button>
-            <h1>空间清理</h1>
+            <div className="review-head"><h1>空间清理</h1>{displayMode}</div>
             <div className="pane">
               <div className="list">
                 {groups.map((g) => (
-                  <button key={g.key} className={'row' + (g.key === cat ? ' on' : '')} onClick={() => setCat(g.key)}>
-                    <Gi id={g.icon} tone={g.tone} size="sm" />
-                    <div className="m"><b>{g.name}</b><span>{g.picked.length}/{g.rows.length} 项</span></div>
-                    <em>{bytes(g.pickedBytes)}</em>
+                  <button key={g.key} className={'row' + (g.key === active?.key ? ' on' : '')} onClick={() => setCat(g.key)}>
+                    {byProduct ? <Agent name={g.name} size={30} /> : <Gi id={g.icon} tone={g.tone} size="sm" />}
+                    <div className="m"><b>{g.name}</b><span>{g.rows.length ? `${g.picked.length}/${g.rows.length} 项` : '全部保留'}</span></div>
+                    <em>{bytes(g.occupied)}</em>
                   </button>
                 ))}
               </div>
               <div className="panel">
-                {groups.filter((g) => g.key === (groups.some((x) => x.key === cat) ? cat : groups[0].key)).map((g) => (
+                {groups.filter(g => g === active).map((g) => (
                   <div key={g.key}>
-                    <header><h2>{g.name}</h2><p>{g.desc}</p>
-                      {g.picked.length > 0 && <button className="ghost" disabled={busy} onClick={() => pick(g.rows, false)}>排除此类</button>}
+                    <header className="group-title"><h2>{g.name}</h2>
+                      {(g.held.length > 0 || g.rows.some(i => i.tool)) &&
+                        <p>已统计占用 {bytes(g.occupied)} · 可选 {bytes(g.total)} · 已选 {bytes(g.pickedBytes)}</p>}
+                      <p>{g.rows.length ? g.desc : '没有可移动的文件，展开查看保留原因。'}</p>
+                      {g.picked.length > 0 && <button className="ghost clear-group" disabled={busy} onClick={() => pick(g.rows, false)}>{byProduct ? '清空本工具选择' : '排除此类'}</button>}
                     </header>
-                    {g.rows.map((i) => (
-                      <button key={i.id} data-sfx className="item" disabled={busy || !i.selectable} onClick={() => pick([i], !chosen.has(i.id))} aria-pressed={chosen.has(i.id)}>
-                        <div className={'ck' + (chosen.has(i.id) ? ' on' : '')} />
-                        <div className="m">
-                          <b>{i.project ? i.project + ' · ' : ''}{i.path}{i.suggested === false && <span className="tag">需你确认</span>}</b>
-                          <span style={{whiteSpace:'normal',overflowWrap:'anywhere'}}>{i.root}{i.branch ? ' · ' + i.branch : ''}</span>
-                          <span style={{whiteSpace:'normal'}}>{i.reason}</span>
-                        </div>
-                        <em>{bytes(i.bytes)}</em>
-                      </button>
-                    ))}
+                    <EditorNoticeBar notices={editorNotices.filter(n => byProduct ? n.editor === g.name : g.key === 'tools')} busy={busy} rescan={startScan} />
+                    <CacheList rows={g.rows} held={g.held} chosen={chosen} busy={busy} pick={pick} render={fileRow} />
+                    <Paged rows={g.rows.filter(i => !i.tool)} render={fileRow} />
                   </div>
                 ))}
               </div>
@@ -718,11 +869,15 @@ export function App() {
                 <div className="m"><b>界面音效</b><span>扫描、完成和清理时的轻柔提示音</span></div>
                 <button className={'tg' + (sound ? ' on' : '')} data-sfx role="switch" aria-checked={sound} aria-label="界面音效" onClick={() => setSound(!sound)} />
               </div>
-              <div className="switch-row">
-                <div className="m"><b>检查范围</b><span>{scope.length ? '' : '尚未选择'}</span>
-                  <span className="chips left">{scope.map((n) => <span key={n} className="chip"><Agent name={n} size={20} />{n}</span>)}</span></div>
-                <button className="ghost" style={{ padding: '6px 14px', color: 'var(--mint)' }} onClick={() => { localStorage.removeItem(key); finish(); setPage('smart'); setOnboarded(false) }}>修改</button>
-              </div>
+              <h2 className="scope-title">检查范围</h2>
+              <p className="sub">点击工具可整组切换，也可以单独选择项目、缓存或日志。{phase === 'result' && '更改范围后需要重新扫描。'}</p>
+              {snap?.dockerAvailable && <div className="switch-row">
+                <Agent name="Docker" size={36} />
+                <div className="m"><b>Docker 本地占用</b><span>只在本窗口扫描。删除需逐项确认且不可撤销，卷只读</span></div>
+                <button className={'tg' + (docker.enabled ? ' on' : '')} role="switch" aria-checked={docker.enabled}
+                  aria-label="Docker 本地占用" disabled={busy} onClick={toggleDocker} />
+              </div>}
+              <ScopePicker sources={agents} scope={scope} setScope={updateScope} />
             </div>
             {error && <div className="err" role="alert">{error}</div>}
           </section>

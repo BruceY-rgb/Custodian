@@ -45,6 +45,7 @@ export interface WatchStatus {
   }[]
 }
 export interface Snapshot {
+  dockerAvailable?: boolean
   watches?: WatchStatus
   platform: string
   schedulerError?: string | null
@@ -62,6 +63,12 @@ export interface Preview {
   items: Resource[]
 }
 type Request =
+  | { action: 'docker_scope'; enabled: boolean }
+  | { action: 'scan_docker' | 'discard_docker'; scanId: string; grant: string }
+  | { action: 'keep_docker'; scanId: string; grant: string; key: string; keep: boolean }
+  | { action: 'preview_docker'; scanId: string; grant: string; key: string }
+  | { action: 'cancel_docker_preview'; previewId: string; grant: string }
+  | { action: 'execute_docker'; previewId: string; grant: string; confirmed: true }
   | { action: 'watch_project'; root: string }
   | { action: 'revoke_watch'; watchId: string }
   | { action: 'pause_watches'; paused: boolean }
@@ -76,6 +83,7 @@ type Request =
   | { action: 'workspace' }
   | {
       action: 'scan_workspace'
+      dockerGrant?: string
       scope: string[]
       scanId: string
       recommendations: boolean
@@ -109,6 +117,10 @@ export function command<T = unknown>(request: Request): Promise<T> {
 
 // Display only. Results and authorization always come from the command itself.
 export interface ScanProgress {
+  tool?: string
+  toolFiles?: number
+  checkingPaths?: number
+  totalPaths?: number
   scanId: string
   stage: 'sessions' | 'processes' | 'projects'
   source?: string

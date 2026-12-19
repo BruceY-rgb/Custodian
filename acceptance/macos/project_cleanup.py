@@ -3,6 +3,7 @@ import automatic_fixture
 import space_fixture
 import shared_fixture
 import reuse_fixture
+import tool_fixture
 import cargo_fixture
 import hashlib
 import json
@@ -33,6 +34,9 @@ def check(ok, reason):
 
 
 def digest(p):
+    if p.is_dir():
+        return [(f.relative_to(p), f.stat().st_ino, hashlib.sha256(f.read_bytes()).digest())
+                for f in sorted(p.rglob("*")) if f.is_file()]
     return hashlib.sha256(p.read_bytes()).digest()
 
 
@@ -195,12 +199,12 @@ def exercise(work):
                 kind = "text/html"
             elif self.path == "/case.js":
                 config = dict(mode=mode, root=str(project), nonce=nonce, run=env["CUSTODIAN_RUN_ID"],
-                              targets=[str(p) for p in eligible], ports=ports, waitFactor=WAIT_FACTOR)
+                              targets=[str(p) for p in eligible], ports=ports, waitFactor=stage_wait)
                 if review:
                     config["proofs"] = [initial[p] for p in eligible]
                 content = ("const qa="+json.dumps(config)+";\n").encode()+driver
                 kind = "application/javascript"
-            elif self.path in ("/logo.png", "/agents/gemini.png", "/agents/codex.png", "/agents/claude.svg"):
+            elif self.path in ("/logo.png", "/agents/gemini.png", "/agents/codex.png", "/agents/claude.svg", "/agents/cursor.svg", "/agents/mcp.svg", "/agents/vscode.png", "/agents/docker.png"):
                 content = (DIST / self.path[1:]).read_bytes()
                 kind = "image/png" if self.path.endswith(".png") else "image/svg+xml"
             elif self.path in assets:
@@ -249,7 +253,38 @@ def exercise(work):
                 check(cargo_fixture.proof(old)==initial_tree, "premature move")
                 (old/"debug/note.o").write_text("only copy")
                 checked.append(body)
-            if mode in ("resume","build-resume") and body == "stage-conflict":
+            if mode == "tools-editors" and body == "stage-exit-editors":
+                check(len(editors)==2 and all(child.poll() is None for child in editors), "missing editor fixtures")
+                for child in editors:
+                    child.stdin.close()
+                    child.wait(timeout=5)
+                checked.append(body)
+            if mode == "tools-cursor" and body == "stage-inject":
+                profile = base / "Library/Application Support/Cursor/User/profiles/example/extensions.json"
+                check(digest(old) == eligible[old], "premature Cursor extension move")
+                entries = json.loads(profile.read_text())
+                entries.append({"relativeLocation": old.name})
+                profile.write_text(json.dumps(entries))
+                controls[profile] = digest(profile)
+                checked.append(body)
+            if mode == "tools-unmark" and body == "stage-inject":
+                marker = base / ".vscode/extensions/.obsolete"
+                check(digest(old) == eligible[old], "premature extension move")
+                marker.write_text("{}")
+                controls[marker] = digest(marker)
+                checked.append(body)
+            if mode == "tools-changed" and body == "stage-inject":
+                check(digest(old) == eligible[old], "premature move")
+                m = old.stat()
+                backup = base / "prior"
+                old.rename(backup)
+                old.write_bytes(backup.read_bytes())
+                os.utime(old, ns=(m.st_atime_ns, m.st_mtime_ns))
+                controls[backup] = eligible[old]
+                check(old.stat().st_ino != m.st_ino, "replacement failed")
+                initial_files[old] = (old.stat().st_dev, old.stat().st_ino)
+                checked.append(body)
+            if mode in ("resume","build-resume","tools-resume") and body == "stage-conflict":
                 check(old.read_bytes() == b"new file", "recovery overwrote new file")
                 old.rename(project / "protected-new-file")
                 checked.append(body)
@@ -314,7 +349,10 @@ def exercise(work):
             space = [("space","recovered"), ("space-changed","skipped")]
             shared = [("shared","recovered"), ("shared-changed","skipped")]
             reuse = [("reuse","recovered"), ("reuse-changed","skipped")]
-            if "--reuse-only" in sys.argv:
+            tools = [("tools","recovered"), ("tools-editors","rescanned"), ("tools-changed","skipped"), ("tools-unmark","skipped"), ("tools-cursor","skipped"), ("tools-move","moved"), ("tools-resume","restored"), ("tools-bulk","previewed")]
+            if "--tools-only" in sys.argv:
+                stages = tools
+            elif "--reuse-only" in sys.argv:
                 stages = reuse
             elif "--shared-only" in sys.argv:
                 stages = shared
@@ -325,7 +363,7 @@ def exercise(work):
             elif "--build-only" in sys.argv:
                 stages = builds
             else:
-                stages.extend(builds + ordinary + space + shared + reuse)
+                stages.extend(builds + ordinary + space + shared + reuse + tools)
         elif recommend:
             stages = [("mixed", "recovered"), ("category", "recovered")]
             if "--mixed" not in sys.argv:
@@ -345,13 +383,50 @@ def exercise(work):
         if "--service" in sys.argv:
             stages.append(("service","stopped"))
         for index,(mode,expected) in enumerate(stages):
+            # Moving a full tool selection includes per-file lsof checks and undo.
+            stage_wait = WAIT_FACTOR * (4 if mode in ("tools", "tools-bulk") else 1)
             result.clear()
             checked = []
             # A restored item can receive a delayed metadata update. Separate
             # happy paths from the explicit stale-file regression below.
-            if index == 0 or mode in ("space","space-changed","shared","shared-changed","reuse","reuse-changed","daily","daily-changed","build", "build-changed", "auto", "partial", "preferences", "recommend", "exclude", "changed", *MIXED):
+            if index == 0 or mode in ("tools-bulk","tools","tools-editors","tools-move","tools-changed","tools-unmark","tools-cursor","space","space-changed","shared","shared-changed","reuse","reuse-changed","daily","daily-changed","build", "build-changed", "auto", "partial", "preferences", "recommend", "exclude", "changed", *MIXED):
                 base = work / str(index)
                 env, project, release, old, eligible, controls, original = fixture(base, recommend, mode in MIXED or mode == "auto")
+            if mode in ("tools","tools-editors","tools-move","tools-changed","tools-unmark","tools-cursor"):
+                controls.update(eligible)
+                generated, protected = tool_fixture.seed(base, editors=True)
+                if mode == "tools":
+                    extra_tools, extra_controls = tool_fixture.browser_caches(base)
+                    marked = [extra_tools[0], extra_tools[2], extra_tools[5], extra_tools[5]/"index"]
+                    generated.extend(extra_tools)
+                    protected.extend(extra_controls)
+                old = next(p for p in generated if "CachedExtensionVSIXs" in p.parts)
+                removed, extra = tool_fixture.extensions(base)
+                cursor_removed, cursor_extra = tool_fixture.extensions(base, "Cursor")
+                protected.extend(extra + cursor_extra)
+                generated.extend([removed, cursor_removed])
+                if mode=="tools-unmark":
+                    old = removed
+                if mode=="tools-cursor":
+                    old = cursor_removed
+                original = digest(old)
+                if mode != "tools":
+                    protected.extend(p for p in generated if p != old)
+                    generated = [old]
+                eligible = {p:digest(p) for p in generated}
+                initial_files = {p:(p.stat().st_dev,p.stat().st_ino) for p in generated}
+                controls.update({p:digest(p) for p in protected})
+            if mode == "tools-bulk":
+                controls.update(eligible)
+                generated, protected = tool_fixture.seed(base, editors=True)
+                controls.update({p:digest(p) for p in generated + protected})
+                eligible = {p:digest(p) for p in tool_fixture.large_cache(base)}
+                # Include the existing Code web cache in the full group.
+                web = next(p for p in generated if "/Code/Cache/" in str(p))
+                eligible[web] = controls.pop(web)
+            if mode == "tools-resume":
+                check(not os.path.lexists(old), "expected missing cache")
+                old.write_bytes(b"new file")
             if mode in ("daily","daily-changed","space","space-changed","shared","shared-changed","reuse","reuse-changed"):
                 controls.update(eligible)
                 root = base / "Daily"
@@ -431,13 +506,27 @@ def exercise(work):
             held = (base / "second/Example/tsconfig.tsbuildinfo").open("rb") if mode in MIXED or mode == "auto" else None
             proc = None
             listeners, ports = [], []
+            editors = []
             try:
+                if mode == "tools-editors":
+                    # Use a local executable. Copying a signed system binary under
+                    # a different name can cause macOS to terminate it on launch.
+                    stub = base / "editor-fixture"
+                    subprocess.run(["/usr/bin/cc","-x","c","-o",stub,"-"], env=env, check=True,
+                        input=b"#include <unistd.h>\nint main(void){char c; return read(0,&c,1)<0;}\n")
+                    for app, folder in [("Visual Studio Code","Code"), ("Cursor","Cursor")]:
+                        binary_path = base / f"{app}.app/Contents/MacOS/Electron"
+                        binary_path.parent.mkdir(parents=True)
+                        shutil.copy(stub, binary_path)
+                        editors.append(subprocess.Popen([binary_path], env=env, stdin=subprocess.PIPE,
+                            cwd=base / "Library/Application Support" / folder))
+                    check(all(proc.poll() is None for proc in editors), "editor fixture failed to start")
                 if mode in MIXED:
                     ports = [start_listener(cwd, env, listeners) for cwd in (project, base)]
                     verify_listeners(listeners, ports)
                 start=time.monotonic()
                 proc=subprocess.Popen([binary],cwd=base,env=env)
-                while not result and proc.poll() is None and time.monotonic()-start<50*WAIT_FACTOR:
+                while not result and proc.poll() is None and time.monotonic()-start<50*stage_wait:
                     time.sleep(.05)
                 if result!=[expected]:
                     print('target',old.exists(),'original',old.is_file() and digest(old)==original)
@@ -460,6 +549,32 @@ def exercise(work):
                                   sum(r["recycleReceipt"]["freeDelta"] for r in receipts), flush=True)
                     check(checked == (["stage-tamper"] if mode.endswith("-changed") else ["stage-before","stage-executed"]), "missing daily checkpoint")
                     check(all(digest(p)==h and (p.stat().st_dev,p.stat().st_ino)==initial_files[p] for p,h in eligible.items()), "unexpected move or incorrect restoration")
+                if mode == "tools-bulk":
+                    check(all(digest(p)==h for p,h in eligible.items()),"preview modified cache")
+                    check(sum(p.stat().st_size for p in eligible)>512*1024*1024, "small stress fixture")
+                if mode.startswith("tools"):
+                    locations = [p/"Library/Application Support"/identifier/"runs"/env["CUSTODIAN_RUN_ID"] for p in [base,Path.home()]]
+                    db = next(p/"custodian.sqlite3" for p in locations if (p/"custodian.sqlite3").is_file())
+                    with sqlite3.connect(db.as_uri()+"?mode=ro",uri=True) as conn:
+                        actions = conn.execute("select state,receipt from project_actions").fetchall()
+                    state = {"tools-changed":"skipped","tools-unmark":"skipped","tools-cursor":"skipped","tools-move":"moved"}.get(mode,"restored")
+                    if mode == "tools-editors":
+                        check(not actions and checked == ["stage-exit-editors"] and digest(old)==original,"unexpected editor action")
+                    elif mode=="tools-bulk":
+                        check(not actions,"preview should not create a receipt")
+                    else:
+                        check(len(actions)==len(eligible) and all(s==state for s,_ in actions),"tool receipts")
+                        check({json.loads(r)["path"] for _,r in actions}=={str(p) for p in eligible},"tool receipt paths")
+                if mode in ("tools", "tools-changed", "tools-unmark", "tools-cursor", "tools-resume"):
+                    expected_checks = {"tools":["stage-before","stage-executed"], "tools-changed":["stage-inject"], "tools-unmark":["stage-inject"], "tools-cursor":["stage-inject"], "tools-resume":["stage-conflict"]}
+                    check(checked == expected_checks[mode], "missing tool checks")
+                    if mode == "tools-resume":
+                        check((project/"protected-new-file").read_bytes()==b"new file","tool conflict lost")
+                    check(all(digest(p)==h and (p.stat().st_dev,p.stat().st_ino)==initial_files[p] for p,h in eligible.items()), "unexpected tool change")
+                    if mode == "tools":
+                        for path in marked:
+                            value = subprocess.check_output(["/usr/bin/xattr","-p","com.apple.quarantine",path], text=True)
+                            check(value.rstrip("\n") == tool_fixture.QUARANTINE, "changed quarantine marker")
                 if mode=="build-changed":
                     check(checked==["stage-inject"] and (old/"debug/note.o").read_text()=="only copy","new note lost")
                     check([r for r in cargo_fixture.proof(old) if r[0]!="debug/note.o"]==initial_tree,"original build lost")
@@ -545,6 +660,10 @@ def exercise(work):
                 if mode in ("review", "preferences"):
                     for stream in busy:
                         stream.close()
+                for child in editors:
+                    if child.poll() is None:
+                        child.stdin.close()
+                        child.wait(timeout=5)
                 if held:
                     held.close()
                 for child in listeners:

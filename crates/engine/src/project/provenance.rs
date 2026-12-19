@@ -34,6 +34,38 @@ fn owned(path: &Path, dev: u64) -> PResult<fs::Metadata> {
 // macOS supplies provenance and a backup exclusion marker on Cargo output.
 // Seal their exact bytes as well. An unknown stream can be the only copy of user data.
 pub(super) fn attrs(path: &Path) -> PResult<String> {
+    cache_attrs(path, false)
+}
+
+// Only accept the short quarantine record seen on Antigravity cache files.
+// Read and fingerprint the raw value. Never remove or rewrite the attribute.
+fn quarantine(value: &[u8]) -> bool {
+    let mut fields = value.split(|&b| b == b';');
+    for len in [4, 8] {
+        let field = fields.next().unwrap_or_default();
+        if field.len() != len || !field.iter().all(u8::is_ascii_hexdigit) {
+            return false;
+        }
+    }
+    let agent = fields.next().unwrap_or_default();
+    (1..=64).contains(&agent.len())
+        && agent
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || b" ._-".contains(b))
+        && fields.next() == Some(&[][..])
+        && fields.next().is_none()
+}
+
+#[test]
+fn quarantine_requires_short_system_record() {
+    assert!(quarantine(b"0081;67fa0099;Sample;"));
+    assert!(!quarantine(b"private notes"));
+    assert!(!quarantine(b"0081;67fa0099;Sample;notes"));
+    assert!(!quarantine(b"0081;67fa0099;Sample;;"));
+    assert!(!quarantine(b"008x;67fa0099;Sample;"));
+}
+
+pub(super) fn cache_attrs(path: &Path, antigravity: bool) -> PResult<String> {
     let p = CString::new(path.as_os_str().as_encoded_bytes()).map_err(err)?;
     let mut names = [0u8; 1024];
     // Both buffers live for each syscall and are bounded by the lengths passed in.
@@ -53,7 +85,9 @@ pub(super) fn attrs(path: &Path) -> PResult<String> {
         .split(|b| *b == 0)
         .filter(|s| !s.is_empty())
     {
-        if name != b"com.apple.provenance"
+        let marker = antigravity && name == b"com.apple.quarantine";
+        if !marker
+            && name != b"com.apple.provenance"
             && name != b"com.apple.metadata:com_apple_backup_excludeItem"
         {
             return Err("含额外扩展属性，保留原件".into());
@@ -72,6 +106,9 @@ pub(super) fn attrs(path: &Path) -> PResult<String> {
         };
         if len < 0 {
             return Err(INVALID.into());
+        }
+        if marker && !quarantine(&buf[..len as usize]) {
+            return Err("无法核实隔离属性，保留原件".into());
         }
         fields.insert(
             std::str::from_utf8(name).map_err(err)?,

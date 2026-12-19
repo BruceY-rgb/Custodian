@@ -1,0 +1,46 @@
+{
+  "revision": "93c4541fecc7d2e0f1e4c590498de37b84ad42aa",
+  "rounds": 2,
+  "hints": {
+    "codex_reported_skipped": true,
+    "clean": [
+      ".cache/chrome-devtools-mcp/chrome-profile/Default/Cache/cache.bin",
+      ".local/share/cursor-agent/logs/example.log",
+      "Library/Caches/ms-playwright-mcp/mcp-lab/Default/Code Cache/file.bin"
+    ],
+    "purge": [
+      "Projects/changed/target",
+      "Projects/disguised/target",
+      "Projects/env/target",
+      "Projects/extra/target",
+      "Projects/fake/target",
+      "Projects/held/target",
+      "Projects/keep/target",
+      "Projects/linked/target",
+      "Projects/move/target",
+      "Projects/notes/target",
+      "Projects/shared/target",
+      "Projects/solo/target",
+      "Projects/team/target",
+      "Projects/web demo/dist"
+    ]
+  },
+  "eligible": [
+    "Projects/changed/target",
+    "Projects/keep/target",
+    "Projects/move/target",
+    "Projects/web demo/dist/tsconfig.lib.tsbuildinfo"
+  ],
+  "matched": [
+    "Projects/changed/target",
+    "Projects/keep/target",
+    "Projects/move/target"
+  ],
+  "verified_entries": 227,
+  "moved": 1,
+  "changed_skipped": 1,
+  "unselected": 1,
+  "restored": 1,
+  "collision_blocked": true,
+  "replay_idempotent": true
+}

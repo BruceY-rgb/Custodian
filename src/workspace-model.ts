@@ -28,6 +28,7 @@ interface ProcessEvidence {
   groups: Record<ProcessScope, ProcessReading[]>
 }
 export interface SessionRow {
+  projectConflict?: boolean
   projectKey?: string
   sessionKey?: string
   nativeId?: string
@@ -92,6 +93,7 @@ export interface RecommendationPlan {
     /** False when the person has to opt in, such as an idle worktree. */
     suggested?: boolean
     provenance?: string
+    tool?: string
     fingerprint?: string
     project?: string
     branch?: string | null
@@ -99,6 +101,7 @@ export interface RecommendationPlan {
   bytes: number
 }
 export type Observation = {
+  bytes?: number | null
   branch?: string | null
   root: string
   kind: string
@@ -109,7 +112,12 @@ export type Observation = {
   pid?: number
   ports?: number[] | null
 }
+export type EditorNotice = {
+  editor: 'VS Code' | 'Cursor'
+  state: 'running' | 'busy' | 'unknown'
+}
 export interface Recommendations extends RecommendationPlan {
+  editorNotices?: EditorNotice[]
   observed?: Observation[]
   retained?: Observation[]
   projects: number

@@ -15,9 +15,10 @@ function run(cmd, ...args) {
   if (result.status !== 0) process.exit(result.status ?? 1)
 }
 run(process.execPath, process.env.npm_execpath, 'run', 'build')
-run(process.execPath, '--test', 'acceptance/model.test.cjs')
+run(process.execPath, '--test', 'acceptance/model.test.cjs', 'acceptance/docker.test.cjs')
 run(process.execPath, '--check', 'acceptance/macos/project_cleanup.js')
 run(process.execPath, '--check', 'acceptance/macos/simple_cleanup.js')
+run(process.execPath, '--check', 'acceptance/macos/docker_readonly.js')
 for (const dir of [
   'crates/engine',
   'crates/platform',

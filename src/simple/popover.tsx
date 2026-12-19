@@ -6,11 +6,12 @@ import { invoke } from '@tauri-apps/api/core'
 import { api, demo, type Workspace } from './api'
 import { bytes, diskUsage, memory, type SessionRow } from '../workspace-model'
 import { setSound, useSound } from './sound'
+import { Agent } from './agent'
 import './simple.css'
 import './design.css'
 import './popover.css'
 
-const AGENTS = ['Claude Code', 'Codex'] as const
+const AGENTS = ['Claude Code', 'Codex', 'Gemini CLI'] as const
 const ago = (at?: number | null) => {
   if (!at) return '从未'
   const m = Math.max(0, Math.round((Date.now() - at) / 60000))
@@ -33,19 +34,6 @@ function useCount(target: number, ms = 800) {
     return () => cancelAnimationFrame(raf)
   }, [target, ms])
   return v
-}
-const AGENT_ART: Record<string, [string, string]> = {
-  Codex: ['codex', '/agents/codex.png'],
-  'Claude Code': ['claude', '/agents/claude.svg'],
-  'Gemini CLI': ['gemini', '/agents/gemini.png'],
-}
-function Agent({ name, size }: { name: string; size: number }) {
-  const [cls, src] = AGENT_ART[name] ?? AGENT_ART['Claude Code']
-  return (
-    <span className={'agent ' + cls} style={{ width: size, height: size }}>
-      <img alt="" src={src} draggable={false} />
-    </span>
-  )
 }
 function tilt(e: MouseEvent<HTMLElement>) {
   const r = e.currentTarget.getBoundingClientRect(), s = e.currentTarget.style
@@ -111,7 +99,8 @@ function Popover() {
   }, [])
 
   const rows = scan?.rows ?? []
-  const per = AGENTS.map((name) => {
+  const per = AGENTS.filter(name => name !== 'Gemini CLI' || ws?.sources.some(s => s.name === name)
+    || scan?.scope.includes(name) || rows.some(r => r.source === name)).map((name) => {
     const r = rows.filter((x: SessionRow) => x.source === name)
     const mem = r.reduce((n, x) => n + (memory(x).value ?? 0), 0)
     return { name, sessions: r.length, disk: r.reduce((n, x) => n + diskUsage(x), 0), mem, running: r.filter((x) => (memory(x).value ?? 0) > 0).length, last: r.reduce((m, x) => Math.max(m, x.at ?? 0), 0) }

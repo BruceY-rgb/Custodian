@@ -305,7 +305,7 @@ fn matches_config(config: &Value, relative: &str, nested: bool) -> bool {
     }
 }
 
-fn open_checked(
+pub(super) fn open_checked(
     platform: &dyn Platform,
     path: &Path,
     owner: &fs::Metadata,
@@ -351,7 +351,7 @@ fn open_checked(
     Ok((key, file, m))
 }
 
-fn still_same(
+pub(super) fn still_same(
     platform: &dyn Platform,
     path: &Path,
     key: &str,
@@ -724,7 +724,7 @@ pub(super) fn candidate(
         parent_key: platform.directory_key(parent)?,
         relative: relative.into(),
         identity,
-        manifest,
+        manifest: Manifest::Project(manifest),
         allocated,
         change_time: (m.ctime(), m.ctime_nsec()),
         guard: None,

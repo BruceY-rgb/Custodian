@@ -437,6 +437,8 @@ impl Engine {
             })
             .map(|(name, path)| json!({"name":name,"path":path}))
             .collect();
+        #[cfg(target_os = "macos")]
+        sources.extend(project::tools::sources());
         sources.push(json!({"name":"隔离样例","path":self.data.join("fixtures")}));
         Ok(json!({"sources":sources,"scans":scans}))
     }
@@ -458,7 +460,11 @@ impl Engine {
         if scope.is_empty()
             || scope
                 .iter()
-                .any(|s| s != "隔离样例" && !dirs.iter().any(|(name, _)| name == s))
+                .any(|s| {
+                    #[cfg(target_os = "macos")]
+                    if project::tools::source(s) { return false; }
+                    s != "隔离样例" && !dirs.iter().any(|(name, _)| name == s)
+                })
         {
             return Err("请选择有效的监控来源".into());
         }

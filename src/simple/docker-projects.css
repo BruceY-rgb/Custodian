@@ -1,0 +1,21 @@
+.docker-views {
+  display: inline-flex;
+  padding: 3px;
+  margin: 0 18px 12px;
+  background: rgba(0,0,0,.2);
+  border-radius: 10px;
+}
+.docker-views button { padding: 6px 12px; font-size: 13px; border-radius: 7px; color: var(--dim) }
+.docker-views button[aria-pressed=true] { background: var(--glass2); color: var(--mint) }
+.docker-projects [role=status] { color: var(--mint); margin-top: 6px }
+.docker-links small { border-left: 2px solid var(--glass-line); padding-left: 10px }
+@container (min-width: 651px) {
+  .docker-projects .docker-toggle { grid-template-columns: minmax(0,1fr) 124px 132px 110px 12px }
+  .docker-projects .docker-toggle > :first-child, .docker-projects .docker-toggle .disclose { grid-area: auto }
+  .docker-projects .docker-toggle .docker-number { text-align: right }
+}
+@container (max-width: 650px) {
+  .docker-projects .docker-toggle { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+  .docker-projects .docker-toggle .disclose { grid-area: 1 / 3 }
+  .docker-projects .docker-toggle small { white-space: normal }
+}

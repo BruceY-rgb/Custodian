@@ -146,6 +146,7 @@ fn artifact(root: &Path, path: &Path) -> PResult<(File, CString)> {
     let filename = relative.file_name().ok_or("缺少文件名")?;
     if !(parent == Path::new("release") && relative.extension() == Some(OsStr::new("dmg")))
         && !relative.to_str().is_some_and(custodian_engine::automatic::cache_path)
+        && !relative.to_str().is_some_and(|s| custodian_engine::tool_cache_path(root, s))
     {
         return Err("文件超出限定目录".into());
     }
@@ -232,8 +233,7 @@ fn trash(
     })
 }
 
-/// A second boundary, independent of the engine: only named build folders and
-/// worktrees kept by an agent can ever be moved as a whole.
+/// Only known output folders, managed worktrees marked extension versions and known graphics stores.
 fn folder_entry(root: &Path, path: &Path) -> PResult<(File, CString)> {
     if root.parent().is_none() || root.canonicalize().map_err(err)? != root {
         return Err("项目目录已变化".into());
@@ -247,7 +247,9 @@ fn folder_entry(root: &Path, path: &Path) -> PResult<(File, CString)> {
                 .is_some_and(|n| n == ".claude" || n == ".codex")
     });
     let build = matches!(name.to_str(), Some("target" | ".next"));
-    if !build && !(agent && relative.components().count() == 1) {
+    let tool = relative.to_str().is_some_and(|s| custodian_engine::obsolete_extension_path(root,s)
+        || custodian_engine::graphics_cache_path(root,s));
+    if !tool && !build && !(agent && relative.components().count() == 1) {
         return Err("文件夹超出限定范围".into());
     }
     let mut dir = directory(root)?;
@@ -266,6 +268,10 @@ pub(super) fn recycle_folder(
     parent_key: &str,
 ) -> PResult<RecycleResult> {
     let (parent, name) = folder_entry(root, path)?;
+    let relative=path.strip_prefix(root).map_err(err)?.to_str().ok_or("目录路径无效")?;
+    if custodian_engine::obsolete_extension_path(root,relative) {
+        custodian_engine::verify_obsolete_marker(platform, root, relative)?;
+    }
     let folder = open_at(&parent, &name, libc::O_DIRECTORY | libc::O_RDONLY)?;
     if platform.directory_key(root)? != root_key
         || key(&parent)? != parent_key

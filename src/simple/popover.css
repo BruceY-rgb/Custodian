@@ -60,6 +60,10 @@ html.popover-mode body::-webkit-scrollbar{display:none}
 .t-val{font-size:21px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.01em}.t-val.sm{font-size:19px}
 .t-sub{font-size:11.5px;color:var(--faint)}.t-sub.mem{color:var(--dim)}
 .meter{height:4px;border-radius:2px;background:rgba(255,255,255,.14);margin:7px 0 3px;overflow:hidden}.meter i{display:block;height:100%;border-radius:2px;background:var(--grad);transition:width .9s var(--ease)}
+.grid2:not(.small) .tile:nth-child(3):last-child{grid-column:1/-1;display:grid;grid-template-columns:auto 1fr auto;gap:4px 10px;align-items:center}
+.tile:nth-child(3) .t-head{grid-row:1/3;margin-bottom:0}
+.tile:nth-child(3) .t-val{grid-area:1/3/3/4}
+.tile:nth-child(3) .meter,.tile:nth-child(3) .mem{grid-column:1/-1}
 .grid2.small .tile{min-height:92px}
 .guard{display:flex;align-items:center;gap:9px;font-size:12.5px;margin:4px 0 3px}
 /* reco */

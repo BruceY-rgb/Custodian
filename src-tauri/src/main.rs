@@ -23,7 +23,11 @@ use tauri::{
 };
 
 type Result<T> = std::result::Result<T, String>;
+#[cfg(target_os = "macos")]
+mod docker;
 struct Host {
+    #[cfg(target_os = "macos")]
+    docker: docker::Access,
     engine: Mutex<Engine>,
     scan: Mutex<Option<(String, Arc<AtomicBool>)>>,
     baseline: Baseline,
@@ -64,6 +68,20 @@ fn data_dir(base: PathBuf) -> Result<PathBuf> {
     deny_unknown_fields
 )]
 enum Request {
+    #[cfg(target_os = "macos")]
+    DockerScope { enabled: bool },
+    #[cfg(target_os = "macos")]
+    ScanDocker { scan_id: String, grant: String },
+    #[cfg(target_os = "macos")]
+    DiscardDocker { scan_id: String, grant: String },
+    #[cfg(target_os = "macos")]
+    KeepDocker { scan_id: String, grant: String, key: String, keep: bool },
+    #[cfg(target_os = "macos")]
+    PreviewDocker { scan_id: String, grant: String, key: String },
+    #[cfg(target_os = "macos")]
+    CancelDockerPreview { grant: String, preview_id: String },
+    #[cfg(target_os = "macos")]
+    ExecuteDocker { grant: String, preview_id: String, confirmed: bool },
     CancelInventory {
         scan_id: String,
     },
@@ -97,6 +115,8 @@ enum Request {
     },
     Workspace,
     ScanWorkspace {
+        #[cfg(target_os = "macos")]
+        docker_grant: Option<String>,
         scope: Vec<String>,
         scan_id: String,
         #[serde(default)]
@@ -259,7 +279,45 @@ fn choose_project() -> Result<Option<String>> {
 }
 
 #[tauri::command]
-async fn workbench(app: AppHandle, request: Request) -> Result<Value> {
+async fn workbench(app: AppHandle, window: tauri::WebviewWindow, request: Request) -> Result<Value> {
+    #[cfg(not(target_os = "macos"))]
+    let _ = window;
+    #[cfg(target_os = "macos")]
+    let main_window = window.label() == "main";
+    #[cfg(target_os = "macos")]
+    {
+        let docker_host = || -> Result<Arc<Host>> {
+            if !main_window {
+                return Err("请在主窗口操作 Docker".into());
+            }
+            Ok(app.state::<Arc<Host>>().inner().clone())
+        };
+        match request {
+            Request::DockerScope { enabled } => return Ok(json!(docker_host()?.docker.set(enabled)?)),
+            Request::ScanDocker { scan_id, grant } => {
+                return docker::scan(docker_host()?, scan_id, grant).await;
+            }
+            Request::DiscardDocker { scan_id, grant } => {
+                docker_host()?.docker.discard(&grant, &scan_id)?;
+                return Ok(Value::Null);
+            }
+            Request::KeepDocker { scan_id, grant, key, keep } => {
+                docker_host()?.docker.keep(&grant, &scan_id, &key, keep)?;
+                return Ok(Value::Null);
+            }
+            Request::PreviewDocker { scan_id, grant, key } => {
+                return docker_host()?.docker.preview(&grant, &scan_id, &key);
+            }
+            Request::CancelDockerPreview { grant, preview_id } => {
+                docker_host()?.docker.cancel(&grant, &preview_id)?;
+                return Ok(Value::Null);
+            }
+            Request::ExecuteDocker { grant, preview_id, confirmed } => {
+                return docker::execute(docker_host()?, grant, preview_id, confirmed).await;
+            }
+            _ => {}
+        }
+    }
     if matches!(request, Request::CloseWindow) {
         app.get_webview_window("main")
             .ok_or("窗口已关闭")?
@@ -281,6 +339,12 @@ async fn workbench(app: AppHandle, request: Request) -> Result<Value> {
             }
             Request::ProjectInventory { ref scan_id, .. }
             | Request::ScanWorkspace { ref scan_id, .. } => {
+                #[cfg(target_os = "macos")]
+                let docker_grant = match &request {
+                    Request::ScanWorkspace { docker_grant: Some(token), .. } if main_window => Some(token.clone()),
+                    Request::ScanWorkspace { docker_grant: Some(_), .. } => return Err("请在主窗口操作 Docker".into()),
+                    _ => None,
+                };
                 let current = scan_id.clone();
                 let cancel = Arc::new(AtomicBool::new(false));
                 {
@@ -290,7 +354,7 @@ async fn workbench(app: AppHandle, request: Request) -> Result<Value> {
                     }
                     *slot = Some((scan_id.clone(), cancel.clone()));
                 }
-                let result = host
+                let files = || host
                     .engine
                     .lock()
                     .map_err(|_| "执行器不可用".to_string())
@@ -336,6 +400,13 @@ async fn workbench(app: AppHandle, request: Request) -> Result<Value> {
                             _ => unreachable!(),
                         }
                     });
+                #[cfg(target_os = "macos")]
+                let result = match docker_grant {
+                    Some(token) => host.docker.mixed(&token, current.clone(), cancel.clone(), files),
+                    None => files(),
+                };
+                #[cfg(not(target_os = "macos"))]
+                let result = files();
                 host.scan.lock().map_err(|_| "扫描器不可用")?.take();
                 return result;
             }
@@ -381,6 +452,10 @@ async fn workbench(app: AppHandle, request: Request) -> Result<Value> {
                     receipts.sort_by_key(|r| std::cmp::Reverse(r["at"].as_i64().unwrap_or(0)));
                 }
                 s["watches"] = engine.watch_status()?;
+                #[cfg(target_os = "macos")]
+                if main_window {
+                    s["dockerAvailable"] = json!(custodian_platform::docker::available());
+                }
                 s["platform"] = json!(std::env::consts::OS);
                 s["baseline"] = host.baseline.state();
                 s["schedulerError"] = json!(*host.scheduler_error.lock().unwrap());
@@ -438,6 +513,8 @@ fn init_host(data: &Path) -> Result<Arc<Host>> {
     let background = engine.state()?["background"].as_bool().unwrap_or(false);
     Ok(Arc::new(Host {
         engine: Mutex::new(engine),
+        #[cfg(target_os = "macos")]
+        docker: docker::Access::default(),
         scan: Mutex::new(None),
         baseline: Baseline::open(data),
         data: data.into(),
@@ -572,6 +649,8 @@ fn main() {
         .on_window_event(|window, event| {
             match (window.label(), event) {
                 ("main", WindowEvent::Destroyed) => {
+                    #[cfg(target_os = "macos")]
+                    let _ = window.state::<Arc<Host>>().docker.set(false);
                     window.state::<Arc<Host>>().lifecycle(false);
                     if let Some(popover) = window.app_handle().get_webview_window(POPOVER) {
                         let _ = popover.destroy();

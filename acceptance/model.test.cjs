@@ -398,3 +398,241 @@ test('store copies and incremental objects require their own evidence and exact 
     assert.equal(exactPreview(inventory([{...item,provenance:'npm-registry-copy-v1'}]),[item]),false)
   }
 })
+
+test('tool files require the selected scope, a fresh manual choice and the exact tool preview', () => {
+  const { Preferences, validateInventory, exactPreview } = review.exports
+  const p = new Preferences()
+  const path = 'Library/Caches/Codex/Default/Cache/Cache_Data/0123456789abcdef_0'
+  const tool = { ...caches(0)[0], path, suggested:false, kind:'工具缓存与日志', tool:'Codex 缓存', provenance:'tool-cache-v1' }
+  const list = inventory([tool])
+  assert.throws(() => p.adopt(['Codex'], list))
+  assert.equal(p.adopt([tool.tool], list).size, 0)
+  p.remember(new Set([tool.id]))
+  assert.equal(p.adopt([tool.tool], list).size, 0)
+  assert.ok(exactPreview(list,[tool]))
+  for (const change of [
+    {suggested:true}, {kind:'编译缓存'}, {tool:'Cursor 缓存'}, {provenance:''},
+    {path:path.replace('Default','..')}, {path:path.replace('Cache_Data','Cookies')},
+    {path:'Library/Caches/Codex/Default/Cache'}, {path:'.codex/auth.json'},
+    {tool:'Claude Code 日志',path:'.claude/projects/lab/session.jsonl'},
+    {tool:'MCP 缓存',path:'Library/Caches/ms-playwright-mcp/mcp-lab/Default/Local Storage/0123456789abcdef_0'},
+  ]) {
+    const invalid = inventory([{ ...tool, ...change }])
+    assert.throws(() => validateInventory(invalid))
+    assert.equal(exactPreview(invalid, [tool]), false)
+  }
+  assert.equal(exactPreview(inventory([{ ...tool, fingerprint:'replaced' }]), [tool]), false)
+})
+
+test('session and cache icons resolve to local product marks without a Claude fallback', () => {
+  const mod = { exports:{} }
+  const src = buildSync({
+    entryPoints:['src/simple/agent.tsx'], platform:'node', bundle:true, write:false,
+    format:'cjs', jsx:'automatic', external:['react'],
+  }).outputFiles[0].text
+  new Function('module', 'exports', 'require', src)(mod, mod.exports, require)
+  const { Agent } = mod.exports
+  const { renderToStaticMarkup } = require('react-dom/server')
+  const render = name => renderToStaticMarkup(Agent({ name }))
+  const expected = new Map([
+    ['Claude Code','claude.svg'], ['Codex','codex.png'], ['Gemini CLI','gemini.png'],
+    ['Codex 缓存','codex.png'], ['Claude Code 日志','claude.svg'], ['Claude 桌面日志','claude.svg'],
+    ['Claude 桌面缓存','claude.svg'], ['Codex 桌面缓存','codex.png'], ['Cursor 扩展与日志','cursor.svg'],
+    ['Cursor 缓存','cursor.svg'], ['MCP 缓存','mcp.svg'], ['VS Code 缓存','vscode.png'],
+    ['Gemini 浏览器缓存','gemini.png'], ['Codex 插件目录缓存','codex.png'], ['Codex 组件缓存','codex.png'],
+    ['Codex 图形缓存','codex.png'], ['VS Code 图形缓存','vscode.png'], ['Cursor 图形缓存','cursor.svg'], ['Claude 图形缓存','claude.svg'],
+  ])
+  for (const [name, file] of expected) {
+    assert.ok(render(name).includes('src="/agents/'+file+'"'), name)
+    assert.ok(require('node:fs').statSync('public/agents/'+file).size > 0)
+  }
+  assert.doesNotMatch(render('Unknown'), /claude|<img/)
+
+})
+
+const products = { exports:{} }
+new Function('module', 'exports', buildSync({
+  entryPoints:['src/simple/products.ts'], platform:'node', bundle:true, write:false, format:'cjs',
+}).outputFiles[0].text)(products,products.exports)
+
+test('one product includes all available scopes and preserves historical partial grants', () => {
+  const { productScopes, toggleProduct, distinctMarks } = products.exports
+  const names = ['Claude Code','Codex','Claude Code 日志','Claude 桌面缓存','Codex 缓存','Cursor 缓存','Cursor 扩展与日志','VS Code 缓存','Gemini CLI','MCP 缓存']
+  const saved = ['Claude Code','Codex 缓存']
+  const groups = productScopes(names,saved)
+  assert.deepEqual(distinctMarks(names), ['Claude','Codex','Cursor','VS Code','Gemini CLI','MCP'])
+  assert.deepEqual(groups.map(g => g.state),['mixed','mixed',false,false,false,false])
+  const all = toggleProduct(saved,groups[0])
+  assert.deepEqual(all,['Claude Code','Codex 缓存','Claude Code 日志','Claude 桌面缓存'])
+  assert.deepEqual(toggleProduct(all,productScopes(names,all)[0]),['Codex 缓存'])
+  assert.deepEqual(saved,['Claude Code','Codex 缓存'])
+})
+
+test('one project appears in both products without changing the inventory or authorizing duplicates', () => {
+  const { productItems } = products.exports
+  const common = caches(0)[0]
+  const log = { ...common, id:'log', tool:'Claude Code 日志' }
+  const items = [common,log]
+  const sources = ['Claude Code','Claude Code','Codex'].map(source=>({source,projectPath:common.root}))
+  const grouped = productItems(items, sources)
+  assert.deepEqual(grouped.map(g=>[g.name, g.rows.map(i=>i.id)]),[['Claude',[common.id,'log']],['Codex',[common.id]]])
+  assert.equal(items.length,2)
+  assert.equal(grouped[0].rows[0],grouped[1].rows[0])
+})
+
+test('editor artifacts must match their own product, verified kind and exact path', () => {
+  const { validateInventory, Preferences }=review.exports
+  const tool = 'VS Code 缓存'
+  const prefix = 'Library/Application Support/Code/'
+  const item = {...caches(0)[0], kind:'工具缓存与日志', provenance:'tool-cache-v1', suggested:false, tool}
+  for (const relative of ['Cache/Cache_Data/1234567890abcdef_0','CachedExtensionVSIXs/sample.ext-1.2.3',
+    'logs/20260113T130000/window1/exthost/sample.ext/test.log','CachedData/'+'a'.repeat(40)+'/chrome/js/0123456789abcdef_0']) {
+    const list = inventory([{...item,path:prefix+relative}])
+    assert.equal(new Preferences().adopt([tool],list).size,0)
+    assert.throws(()=>new Preferences().adopt(['Cursor 缓存'],list))
+    assert.throws(()=>validateInventory(inventory([{...list.items[0],tool:'Cursor 扩展与日志'}])))
+  }
+  for (const path of ['User/settings.json', 'WebStorage/2/CacheStorage/a/1234567890abcdef_0',
+    'logs/../notes.log','CachedExtensionVSIXs/random.zip','CachedData/123/chrome/js/0123456789abcdef_0'])
+    assert.throws(()=>validateInventory(inventory([{...item,path:prefix+path}])))
+})
+
+
+test('retained editor data remains visible without becoming selectable', () => {
+  const notes = ['Cursor 缓存','Cursor 扩展与日志','VS Code 缓存','关联程序'].map(kind=>({kind,root:'/demo'}))
+  const groups = products.exports.productItems([],[],notes)
+  assert.deepEqual(groups.map(g=>[g.name,g.rows.length,g.held.length]),[['Cursor',0,2],['VS Code',0,1]])
+})
+
+test('editor notices distinguish running, occupied and unknown, with one rescan action', () => {
+  const mod = { exports:{} }
+  const src = buildSync({
+    entryPoints:['src/simple/cache-list.tsx'], platform:'node', bundle:true, write:false,
+    format:'cjs', jsx:'automatic', external:['react'],
+  }).outputFiles[0].text
+  new Function('module','exports','require',src)(mod,mod.exports,require)
+  const { renderToStaticMarkup } = require('react-dom/server')
+  const render = (notices,busy=false) => renderToStaticMarkup(mod.exports.EditorNoticeBar({ notices,busy,rescan:()=>{} }))
+  assert.equal(render([]),'')
+  const running = render(['VS Code','Cursor'].map(editor=>({editor,state:'running'})))
+  for (const editor of ['VS Code','Cursor']) {
+    assert.ok(running.includes(editor+' 正在运行'))
+    assert.ok(running.includes('退出 '+editor+' 后重新扫描'))
+  }
+  assert.equal(running.match(/<button/g).length,1)
+  assert.match(render([{editor:'Cursor',state:'busy'}]),/Cursor 目录被占用/)
+  const unknown = render([{editor:'VS Code',state:'unknown'}],true)
+  assert.doesNotMatch(unknown,/正在运行|目录被占用/)
+  assert.match(unknown,/无法确认.*VS Code/)
+  assert.match(unknown,/<button disabled/)
+})
+
+test('new cache grants stay separate and require an exact tool, location and provenance', () => {
+  const { Preferences, isTool, validateInventory, exactPreview } = review.exports
+  const { productScopes, cacheGroups } = products.exports
+  const gemini = '.gemini/antigravity-browser-profile/'
+  const apps = 'Library/Application Support/'
+  const stream = '0123456789abcdef_0'
+  const hash = 'a'.repeat(64)
+  const graphics = 'graphics-cache-v1'
+  const toolCache = 'tool-cache-v1'
+  const prior = ['Gemini CLI','Codex 缓存','Codex 桌面缓存','Claude 桌面缓存','Cursor 缓存','VS Code 缓存']
+  const specs = [
+    ['Gemini 浏览器缓存',gemini+'Default/Cache/Cache_Data/'+stream,'网页缓存'],
+    ['Gemini 浏览器缓存',gemini+'Default/Code Cache/js/'+stream,'代码缓存'],
+    ['Gemini 浏览器缓存',gemini+'component_crx_cache/'+hash,'组件缓存'],
+    ['Gemini 浏览器缓存',gemini+'extensions_crx_cache/'+hash,'组件缓存'],
+    ['Gemini 浏览器缓存',gemini+'Default/DawnWebGPUCache','图形缓存'],
+    ['Gemini 浏览器缓存',gemini+'GraphiteDawnCache','图形缓存'],
+    ['Codex 插件目录缓存','.codex/cache/remote_plugin_catalog/0123456789abcdef.json','插件目录缓存'],
+    ['Codex 组件缓存',apps+'Codex/component_crx_cache/'+hash,'组件缓存'],
+    ['Codex 组件缓存',apps+'Codex/extensions_crx_cache/'+hash,'组件缓存'],
+    ['Codex 图形缓存',apps+'Codex/GPUPersistentCache','图形缓存'],
+    ['Claude 图形缓存',apps+'Claude/GraphiteDawnCache','图形缓存'],
+    ['VS Code 图形缓存',apps+'Code/DawnGraphiteCache','图形缓存'],
+    ['Cursor 图形缓存',apps+'Cursor/GPUCache','图形缓存'],
+  ]
+  const grants = [...new Set(specs.map(([tool]) => tool))]
+  const groups = productScopes([...prior,...grants],prior)
+  assert.deepEqual(groups.map(g=>g.name),['Gemini CLI','Codex','Claude','Cursor','VS Code'])
+  assert.ok(groups.every(g=>g.state==='mixed'))
+  for (const [tool,path,label] of specs) {
+    const provenance = label === '图形缓存' ? graphics : toolCache
+    const item = { ...caches(0)[0], tool, path, provenance, kind:'工具缓存与日志', suggested:false }
+    const inv = inventory([item])
+    assert.equal(isTool(tool),true)
+    assert.equal(new Preferences().adopt([tool],inv).size,0)
+    assert.throws(()=>new Preferences().adopt(prior,inv))
+    assert.equal(cacheGroups([item],[])[0].label,label)
+    assert.equal(cacheGroups([],[{kind:tool,path}])[0].label,label)
+    for (const wrong of grants.filter(g=>g!==tool)) assert.throws(()=>validateInventory(inventory([{...item,tool:wrong}])))
+    for (const change of [{suggested:true}, {path:path+'/index'}, {path:path+'/../x'}, {provenance:provenance===graphics ? toolCache : graphics}])
+      assert.equal(exactPreview(inventory([{...item,...change}]),[item]),false)
+    if (provenance===graphics)
+      assert.throws(()=>validateInventory({...inv,retained:[{ root:item.root, path:path+'/notes.txt' }]}))
+  }
+  for (const [tool,path,provenance=toolCache] of [
+    ['Gemini 浏览器缓存','.gemini/tmp/Cache/'+stream],
+    ['Gemini 浏览器缓存',gemini+'Default/Local Storage/'+stream],
+    ['Gemini 浏览器缓存',gemini+'Default/GraphiteDawnCache',graphics],
+    ['Gemini 浏览器缓存',gemini+'GPUCache',graphics],
+    ['Codex 插件目录缓存','.codex/cache/remote_plugin_catalog/notes.json'],
+    ['Codex 组件缓存',apps+'Codex/component_crx_cache/'+hash.toUpperCase()],
+    ['Codex 组件缓存',apps+'Codex/component_crx_cache/metadata.json'],
+    ['Codex 图形缓存',apps+'Codex/GPUCache/index',graphics],
+    ['VS Code 图形缓存',apps+'Code/User/GPUCache',graphics],
+  ]) assert.throws(()=>validateInventory(inventory([{...caches(0)[0],kind:'工具缓存与日志',suggested:false,tool,path,provenance}])))
+})
+
+test('only known Claude desktop log filenames use the dedicated log grant', () => {
+  const { Preferences } = review.exports
+  const tool = 'Claude 桌面日志'
+  const row = {...caches(0)[0], kind:'工具缓存与日志', provenance:'tool-cache-v1', suggested:false, tool}
+  const list = path => inventory([{...row,path:'Library/Logs/Claude/'+path}])
+  assert.equal(new Preferences().adopt([tool],list('main1.log')).size,0)
+  assert.throws(()=>new Preferences().adopt(['Claude Code 日志'],list('main1.log')))
+  assert.throws(()=>new Preferences().adopt([tool],list('notes.log')))
+})
+
+for (const [product, prefix, other] of [['VS Code','vscode','cursor'],['Cursor','cursor','vscode']]) {
+  test(product + ' obsolete versions require their own grant, exact directory and provenance', () => {
+    const { Preferences, validateInventory } = review.exports
+    const tool = product + ' 过期扩展'
+    const base = '.' + prefix + '/extensions'
+    const entry = { ...caches(0)[0], kind:'工具缓存与日志', tool, provenance:prefix+'-obsolete-v1',
+      path:base+'/demo.sample-2.3.4-darwin-arm64', suggested:false }
+    assert.equal(new Preferences().adopt([tool],inventory([entry])).size,0)
+    const grants = ['VS Code 缓存','Cursor 缓存','Cursor 扩展与日志', (product === 'Cursor' ? 'VS Code' : 'Cursor')+' 过期扩展']
+    assert.throws(()=>new Preferences().adopt(grants,inventory([entry])))
+    for (const change of [{path:base}, {path:entry.path+'/package.json'}, {path:entry.path+'.vsix'},
+      {path:entry.path.replace(prefix,other)}, {provenance:other+'-obsolete-v1'},
+      {path:base+'/../unsafe.demo-1.2.3'}, {provenance:'tool-cache-v1'}, {suggested:true}])
+      assert.throws(()=>validateInventory(inventory([{...entry,...change}])))
+    const groups = products.exports.productScopes([...grants, tool],grants)
+    assert.equal(groups.length,2)
+    assert.equal(groups.find(g=>g.name===product).state,'mixed')
+    assert.equal(products.exports.cacheGroups([entry],[])[0].label,'过期扩展')
+  })
+}
+
+test('cache type accounting covers the entire inventory, including retained data, independently of pages', () => {
+  const { cacheGroups } = products.exports
+  const base = { ...caches(0)[0], tool:'VS Code 缓存', kind:'工具缓存与日志', provenance:'tool-cache-v1', suggested:false }
+  const entries = Array.from({length:10001},(_,i)=>({...base, id:String(i), bytes:4096,
+    path:'Library/Application Support/Code/Cache/'+i.toString(16).padStart(16,'0')+'_0'}))
+  const held = [{kind:base.tool,path:'Library/Application Support/Code/Cache/index',bytes:4096},
+    {kind:base.tool,path:'Library/Application Support/Code/WebStorage/1',bytes:128},
+    {kind:'VS Code 过期扩展',path:'.vscode/extensions/demo.old-1.2.3',bytes:null}]
+  const groups = cacheGroups(entries,held)
+  assert.deepEqual(groups.map(g=>[g.label,g.eligible,g.occupied,g.unknown]),[
+    ['网页缓存',10001*4096,10002*4096,false],['离线缓存',0,128,false],['过期扩展',0,0,true]])
+  const { Preferences, exactPreview }=review.exports
+  const pref = new Preferences()
+  assert.equal(pref.adopt([base.tool],inventory(entries)).size,0)
+  const selected = pref.remember(new Set(groups[0].files.map(f=>f.id)))
+  assert.equal(selected.size,10001)
+  selected.delete('88')
+  const partial = entries.filter(i=>selected.has(i.id))
+  assert.equal(exactPreview(inventory(partial),partial),true)
+  assert.equal(exactPreview(inventory(entries),partial),false)
+})

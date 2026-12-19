@@ -41,7 +41,23 @@ function item(
     project,
   }
 }
+function toolExample(tool: string, path: string, mib: number, provenance = 'tool-cache-v1'): Item {
+  return {
+    id: 'demo-' + tool, root: '/Users/demo', path, tool, kind: '工具缓存与日志',
+    provenance, fingerprint: 'demo-' + tool, bytes: mib * 1024 ** 2,
+    selectable: true, suggested: false, reason: '演示文件，请核对用途后选择。',
+  }
+}
 const demoItems: Item[] = [
+  toolExample('Claude Code 日志', 'Library/Caches/claude-cli-nodejs/-Users-demo/errors/2025-11-20T10-00-00-000Z.jsonl', 4),
+  toolExample('Claude 桌面缓存', 'Library/Application Support/Claude/Cache.noindex/Cache_Data/0123456789abcdef_0', 18),
+  toolExample('Codex 缓存', 'Library/Caches/Codex/Default/Cache/0123456789abcdef_0', 32),
+  toolExample('Cursor 缓存', 'Library/Application Support/Cursor/Cache/0123456789abcdef_0', 12),
+  toolExample('Cursor 扩展与日志', 'Library/Application Support/Cursor/logs/20251120T100000/window1/renderer.log', 2),
+  toolExample('Cursor 过期扩展', '.cursor/extensions/demo.extension-1.2.3', 16, 'cursor-obsolete-v1'),
+  toolExample('VS Code 过期扩展', '.vscode/extensions/demo.extension-1.2.3', 16, 'vscode-obsolete-v1'),
+  toolExample('VS Code 缓存', 'Library/Application Support/Code/CachedExtensionVSIXs/demo.extension-1.2.3', 65),
+  toolExample('MCP 缓存', '.cache/chrome-devtools-mcp/chrome-profile/Default/Cache/0123456789abcdef_0', 6),
   item(1, '编译缓存', 'atlas-console', 'tsconfig.tsbuildinfo', 0.002),
   item(2, '编译缓存', 'api-gateway', 'tsconfig.tsbuildinfo', 0.003),
   item(6, '闲置工作树', 'atlas-console', '.claude/worktrees/fix-auth', 0.5, false),
@@ -55,6 +71,8 @@ const demoWorkspace = (found: boolean): Workspace => ({
   sources: [
     { name: 'Claude Code', path: '~/.claude' },
     { name: 'Codex', path: '~/.codex' },
+    { name: 'Gemini CLI', path: '~/.gemini' },
+    ...demoItems.flatMap(i => i.tool ? [{ name: i.tool, path: i.path }] : []),
   ],
   scans: found
     ? [
@@ -69,6 +87,7 @@ const demoWorkspace = (found: boolean): Workspace => ({
             ['Custodian', 1.9, 'Codex'],
             ['Docs Site', 1.1, 'Claude Code'],
             ['Mobile BFF', 0.9, 'Codex'],
+            ['Atlas Console', 0.7, 'Gemini CLI'],
           ].map(([name, gb, source]) => ({
             source: source as string,
             name: name as string,
@@ -122,6 +141,39 @@ export const api = {
     if (demo) return undefined
     return command<Snapshot>({ action: 'snapshot' })
   },
+  discardDocker(scanId: string, grant: string) {
+    return command<void>({ action: 'discard_docker', scanId, grant })
+  },
+  keepDocker(scanId: string, grant: string, key: string, keep: boolean) {
+    return command<void>({ action: 'keep_docker', scanId, grant, key, keep })
+  },
+  previewDocker(scanId: string, grant: string, key: string) {
+    return command<import('./docker-model').DockerPreview>({ action: 'preview_docker', scanId, grant, key })
+  },
+  cancelDocker(previewId: string, grant: string) {
+    return command<void>({ action: 'cancel_docker_preview', previewId, grant })
+  },
+  executeDocker(previewId: string, grant: string) {
+    return command<import('./docker-model').DockerOutcome>({ action: 'execute_docker', previewId, grant, confirmed: true })
+  },
+  dockerScope(enabled: boolean) {
+    return command<string | null>({ action: 'docker_scope', enabled })
+  },
+  dockerReport(scanId: string, grant: string) {
+    return command<import('./docker-model').DockerReport>({ action: 'scan_docker', scanId, grant })
+  },
+  async mixed(scope: string[], scanId: string, dockerGrant: string, progress: (p: ScanProgress) => void, stopped: () => boolean) {
+    const off = await onScanProgress(p => {
+      if (p.scanId === scanId && !stopped()) progress(p)
+    }).catch(() => () => {})
+    try {
+      if (stopped()) return {}
+      return await command<{
+        workspace?: Workspace; fileError?: string
+        report?: import('./docker-model').DockerReport; dockerError?: string
+      }>({ action: 'scan_workspace', scope, scanId, recommendations: true, dockerGrant })
+    } finally { off() }
+  },
   async scan(
     scope: string[],
     scanId: string,
@@ -146,7 +198,7 @@ export const api = {
       w.scans[0].rows = w.scans[0].rows.filter(r => scope.includes(r.source))
       const rec = w.recommendations!
       const projects = new Set(w.scans[0].rows.map(r => r.projectPath!))
-      rec.items = rec.items.filter(i => projects.has(i.root) && !demoReceipts.get('r-' + i.id)?.canRestore)
+      rec.items = rec.items.filter(i => (i.tool ? scope.includes(i.tool) : projects.has(i.root)) && !demoReceipts.get('r-' + i.id)?.canRestore)
       rec.bytes = rec.items.reduce((n,i) => n + i.bytes, 0)
       rec.retained = rec.retained?.filter(r => projects.has(r.root))
       rec.observed = rec.observed?.filter(r => projects.has(r.root))
