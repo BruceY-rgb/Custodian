@@ -1,0 +1,304 @@
+{
+  "env": {
+    "chip": "Apple M4",
+    "mac": "27.2.1",
+    "manifests": {
+      "package-lock.json": "8cab08f95478b2377a10b3d87b9904bf460d45b6478fe3208fe1b00d00fa3d78",
+      "package.json": "5d350f9e10917621dd8ba7df9f23c860feac1a246638a4bc1e859e5460e8d51a"
+    },
+    "node": "v26.13.1",
+    "npm": "11.20.0",
+    "power": "AC Power"
+  },
+  "runs": [
+    {
+      "cpu": 25.53,
+      "files": 556,
+      "gap": 0.601,
+      "install": 0.561,
+      "mode": "A",
+      "pair": 1,
+      "processes": {
+        "mds": 1.24,
+        "mds_stores": 14.98,
+        "mdworker_shared": 9.31
+      },
+      "samples": 138,
+      "window": 75.616,
+      "same_directory": true,
+      "pre_probe_s": 2.33,
+      "idle_cpu_s": 0.48,
+      "post_probe_s": 2.12
+    },
+    {
+      "cpu": 2.11,
+      "files": 556,
+      "gap": 0.595,
+      "install": 0.386,
+      "mode": "B",
+      "pair": 1,
+      "processes": {
+        "mds": 0.43,
+        "mds_stores": 0.55,
+        "mdworker_shared": 1.13
+      },
+      "samples": 137,
+      "window": 75.434,
+      "same_directory": true,
+      "pre_probe_s": 16.59,
+      "idle_cpu_s": 1.65,
+      "post_probe_s": 16.63
+    },
+    {
+      "cpu": 2.66,
+      "files": 556,
+      "gap": 0.567,
+      "install": 0.536,
+      "mode": "B",
+      "pair": 2,
+      "processes": {
+        "mds": 0.57,
+        "mds_stores": 0.2,
+        "mdworker_shared": 1.89
+      },
+      "samples": 138,
+      "window": 75.594,
+      "same_directory": true,
+      "pre_probe_s": 16.6,
+      "idle_cpu_s": 1.83,
+      "post_probe_s": 26.96
+    },
+    {
+      "cpu": 32.65,
+      "files": 556,
+      "gap": 0.625,
+      "install": 0.814,
+      "mode": "A",
+      "pair": 2,
+      "processes": {
+        "mds": 3.52,
+        "mds_stores": 13.69,
+        "mdworker_shared": 15.44
+      },
+      "samples": 136,
+      "window": 75.876,
+      "same_directory": true,
+      "pre_probe_s": 8.64,
+      "idle_cpu_s": 1.98,
+      "post_probe_s": 33.25
+    },
+    {
+      "cpu": 32.12,
+      "files": 556,
+      "gap": 0.742,
+      "install": 0.604,
+      "mode": "A",
+      "pair": 3,
+      "processes": {
+        "mds": 3.57,
+        "mds_stores": 14.71,
+        "mdworker_shared": 13.84
+      },
+      "samples": 135,
+      "window": 75.674,
+      "same_directory": true,
+      "pre_probe_s": 2.11,
+      "idle_cpu_s": 0.85,
+      "post_probe_s": 8.47
+    },
+    {
+      "cpu": 4.94,
+      "files": 556,
+      "gap": 0.997,
+      "install": 3.353,
+      "mode": "B",
+      "pair": 3,
+      "processes": {
+        "mds": 1.02,
+        "mds_stores": 0.93,
+        "mdworker_shared": 2.99
+      },
+      "samples": 121,
+      "window": 78.622,
+      "same_directory": true,
+      "pre_probe_s": 16.66,
+      "idle_cpu_s": 1.43,
+      "post_probe_s": 15.42
+    },
+    {
+      "cpu": 10.89,
+      "files": 556,
+      "gap": 1.449,
+      "install": 1.272,
+      "mode": "B",
+      "pair": 4,
+      "processes": {
+        "mds": 2.09,
+        "mds_stores": 1.57,
+        "mdworker_shared": 7.23
+      },
+      "samples": 121,
+      "window": 76.367,
+      "same_directory": true,
+      "pre_probe_s": 15.69,
+      "idle_cpu_s": 1.51,
+      "post_probe_s": 74.67
+    },
+    {
+      "cpu": 23.31,
+      "files": 556,
+      "gap": 1.954,
+      "install": 1.706,
+      "mode": "A",
+      "pair": 4,
+      "processes": {
+        "mds": 2.01,
+        "mds_stores": 11.92,
+        "mdworker_shared": 9.38
+      },
+      "samples": 122,
+      "window": 76.715,
+      "same_directory": true,
+      "pre_probe_s": 28.73,
+      "idle_cpu_s": 0.4,
+      "post_probe_s": 57.33
+    },
+    {
+      "cpu": 24.11,
+      "files": 556,
+      "gap": 1.018,
+      "install": 1.381,
+      "mode": "A",
+      "pair": 5,
+      "processes": {
+        "mds": 1.58,
+        "mds_stores": 13.39,
+        "mdworker_shared": 9.14
+      },
+      "samples": 126,
+      "window": 76.419,
+      "same_directory": true,
+      "pre_probe_s": 2.22,
+      "idle_cpu_s": 0.57,
+      "post_probe_s": 2.13
+    },
+    {
+      "cpu": 1.14,
+      "files": 556,
+      "gap": 0.7,
+      "install": 0.594,
+      "mode": "B",
+      "pair": 5,
+      "processes": {
+        "mds": 0.33,
+        "mds_stores": 0.45,
+        "mdworker_shared": 0.36
+      },
+      "samples": 137,
+      "window": 75.635,
+      "same_directory": true,
+      "pre_probe_s": 16.65,
+      "idle_cpu_s": 0.79,
+      "post_probe_s": 16.82
+    }
+  ],
+  "score": {
+    "pairs": [
+      [
+        25.53,
+        2.11
+      ],
+      [
+        32.65,
+        2.66
+      ],
+      [
+        32.12,
+        4.94
+      ],
+      [
+        23.31,
+        10.89
+      ],
+      [
+        24.11,
+        1.14
+      ]
+    ],
+    "result": {
+      "passed": true,
+      "ratio": 0.9173521347434391,
+      "saved": 23.42,
+      "wins": 5
+    }
+  },
+  "restore": {
+    "recoveryProbe": 8.87,
+    "restored": true
+  },
+  "rebuild": [
+    {
+      "stage": "before",
+      "status": [
+        "A",
+        "none"
+      ]
+    },
+    {
+      "excludedProbe": 16.61
+    },
+    {
+      "same_directory": false
+    },
+    {
+      "stage": "reinstalled",
+      "status": [
+        "B",
+        "none"
+      ]
+    },
+    {
+      "searchable": {
+        "rebuilt": false,
+        "renamed": true,
+        "root": true
+      },
+      "status": [
+        "B",
+        "none"
+      ]
+    },
+    {
+      "searchable": {
+        "rebuilt": false,
+        "renamed": true,
+        "root": true
+      },
+      "status": [
+        "B",
+        "none"
+      ]
+    },
+    {
+      "searchable": {
+        "rebuilt": false,
+        "renamed": true,
+        "root": true
+      },
+      "status": [
+        "B",
+        "none"
+      ]
+    },
+    {
+      "stage": "restored",
+      "status": [
+        "A",
+        "none"
+      ]
+    },
+    {
+      "recoveryProbe": 8.52
+    }
+  ]
+}
